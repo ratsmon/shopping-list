@@ -1,6 +1,6 @@
 {
-  "name": "רשימת קניות",
-  "short_name": "קניות",
+  "name": "Groceries",
+  "short_name": "Groceries",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -39,5 +39,6 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
-  ]
+  ],
+  "id": "./"
 }
