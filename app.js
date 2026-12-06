@@ -39,7 +39,8 @@ applyLang();
 export function splitPasted(text) {
   return text.split(/\r?\n|,|،|;|\t/)
     .map(s => s.replace(/^\s*(?:[-*•·▪◦►✔✓☐☑🔲⬜]|\[\s?[xX✓]?\s?\])\s*/u, '').replace(/^\s*\d+[.)]\s+/, '').trim())
-    .filter(Boolean);
+    .filter(s => s && !/^[-=_*~#.\s]+$/.test(s) && !/^[-=_*~#]{2,}.*[-=_*~#]{2,}$/.test(s)) // skip separators / "--- section ---"
+    ;
 }
 export function parseLine(s) {
   let name = s.trim(), qty = null, m;
@@ -48,12 +49,12 @@ export function parseLine(s) {
   else if ((m = name.match(/^(.+?)\s+(\d+)$/))) { name = m[1]; qty = m[2]; }
   return { name: name.trim(), qty };
 }
-function stems(n) {
-  const out = new Set([n]);
-  for (const suf of ['ים', 'ות', 'ה', 'es', 's']) if (n.length > suf.length + 2 && n.endsWith(suf)) out.add(n.slice(0, -suf.length));
-  if (n.startsWith('ה') && n.length > 3) out.add(n.slice(1));
-  return out;
+function stemWord(w) {
+  for (const suf of ['ימ', 'ות', 'ה', 'es', 's']) if (w.length > suf.length + 2 && w.endsWith(suf)) return w.slice(0, -suf.length);
+  return w;
 }
+// same key = same product: ignores plural/singular and word order ("עוף כרעיים" = "כרעיים עוף")
+export function dupKey(norm) { return norm.split(' ').filter(Boolean).map(stemWord).sort().join(' '); }
 function lev1(a, b) { // is edit distance <= 1
   if (Math.abs(a.length - b.length) > 1) return false;
   let i = 0, j = 0, d = 0;
@@ -69,8 +70,8 @@ function findItem(name) {
   const all = [...S.items.values()];
   let hit = all.find(it => it.norm === n);
   if (hit) return hit;
-  const st = stems(n);
-  hit = all.find(it => [...stems(it.norm)].some(x => st.has(x)));
+  const k = dupKey(n);
+  hit = all.find(it => dupKey(it.norm) === k);
   if (hit) return hit;
   if (n.length >= 5) hit = all.find(it => it.norm.length >= 5 && lev1(it.norm, n));
   return hit || null;
@@ -87,6 +88,34 @@ async function loadHousehold(hid) {
   S.listId = null; S.filter.clear();
   await fetchData();
   subscribe();
+  mergeDuplicates().catch(e => console.warn('merge failed', e));
+}
+// Fold duplicate known items (plural/singular, word order) into one, moving their list entries.
+async function mergeDuplicates() {
+  const groups = new Map();
+  for (const it of S.items.values()) { const k = dupKey(it.norm); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); }
+  const entriesOf = id => [...S.entries.values()].filter(e => e.item_id === id);
+  const score = it => { const es = entriesOf(it.id); return (es.some(e => e.status !== 'done') ? 1000 : 0) + es.length * 10 - it.name.length / 100; };
+  let changed = false;
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    g.sort((a, b) => score(b) - score(a));
+    const [win, ...losers] = g;
+    for (const lo of losers) {
+      for (const e of entriesOf(lo.id)) {
+        const twin = [...S.entries.values()].find(x => x.list_id === e.list_id && x.item_id === win.id);
+        if (twin) {
+          if (twin.status === 'done' && e.status !== 'done') await setEntry(twin, { status: e.status });
+          S.entries.delete(e.id); await run(sb.from('entries').delete().eq('id', e.id));
+        } else { e.item_id = win.id; await run(sb.from('entries').update({ item_id: win.id }).eq('id', e.id)); }
+      }
+      const labels = [...new Set([...(win.labels || []), ...(lo.labels || [])])];
+      if (labels.length !== (win.labels || []).length) { win.labels = labels; await run(sb.from('items').update({ labels }).eq('id', win.id)); }
+      S.items.delete(lo.id); await run(sb.from('items').delete().eq('id', lo.id));
+      changed = true;
+    }
+  }
+  if (changed) render();
 }
 async function fetchData() {
   const hid = S.hid;
@@ -222,7 +251,8 @@ function render() {
   const vis = entries.filter(passes);
   const needed = vis.filter(e => e.status === 'needed'), pending = vis.filter(e => e.status === 'pending'), done = vis.filter(e => e.status === 'done');
   const byName = (a, b) => S.items.get(a.item_id).name.localeCompare(S.items.get(b.item_id).name, S.lang);
-  const groups = CATEGORIES.map(c => ({ c, es: needed.filter(e => (S.items.get(e.item_id).category || 'other') === c.id).sort(byName) })).filter(g => g.es.length);
+  const catOf = e => { const c = S.items.get(e.item_id).category; return CAT[c] ? c : 'other'; };
+  const groups = CATEGORIES.map(c => ({ c, es: needed.filter(e => catOf(e) === c.id).sort(byName) })).filter(g => g.es.length);
 
   const prevScroll = $('#scroller')?.scrollTop || 0;
   const focused = document.activeElement?.id === 'addInput';
@@ -342,7 +372,7 @@ function itemSheet(itemId, entryId) {
     <label>${t().category}</label>
     <div class="cats">${CATEGORIES.map(c => `<button class="catbtn ${it.category === c.id ? 'on' : ''}" data-act="cat" data-v="${c.id}"><span>${c.emoji}</span>${esc(c[S.lang])}</button>`).join('')}</div>
     <div class="sheet-foot">
-      ${e ? `<button class="danger" data-act="removeEntry">🗑️ ${t().removeFromList}</button>` : `<button class="primary" data-act="addKnown">＋ ${t().addToList}</button>`}
+      ${e ? `<button class="danger" data-act="removeEntry">🗑️ ${t().removeFromList}</button>` : `<button class="danger" data-act="forgetItem">🗑️ ${t().forget}</button><button class="primary" data-act="addKnown">＋ ${t().addToList}</button>`}
       <button class="primary" data-act="closeSheet">${t().close}</button>
     </div>`, {
     onClose: () => {
@@ -547,6 +577,13 @@ document.addEventListener('click', async ev => {
     case 'removeEntry': {
       const e = S.entries.get(sh.dataset.entry); $('.sheet-wrap')._onClose = null; closeSheet();
       removeWithUndo(e);
+      break;
+    }
+    case 'forgetItem': {
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().sure; return; }
+      const id = sh.dataset.item; $('.sheet-wrap')._onClose = null; closeSheet();
+      S.items.delete(id); [...S.entries.values()].forEach(x => { if (x.item_id === id) S.entries.delete(x.id); }); render();
+      await run(sb.from('items').delete().eq('id', id));
       break;
     }
     case 'addKnown': { const it = S.items.get(sh.dataset.item); closeSheet(); await addTexts([it.name]); break; }

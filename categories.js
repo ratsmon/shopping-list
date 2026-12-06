@@ -3,16 +3,22 @@ export const CATEGORIES = [
   { id: 'produce', emoji: '🥦', he: 'ירקות ופירות', en: 'Fruit & veg' },
   { id: 'bakery', emoji: '🍞', he: 'לחם ומאפים', en: 'Bakery' },
   { id: 'dairy', emoji: '🧀', he: 'מוצרי חלב וביצים', en: 'Dairy & eggs' },
+  { id: 'deli', emoji: '🥙', he: 'מעדנייה וסלטים', en: 'Deli & salads' },
   { id: 'meat', emoji: '🍗', he: 'בשר, עוף ודגים', en: 'Meat & fish' },
-  { id: 'deli', emoji: '🥙', he: 'מעדנייה וסלטים', en: 'Deli & spreads' },
-  { id: 'pantry', emoji: '🍝', he: 'מזווה', en: 'Pantry' },
-  { id: 'spices', emoji: '🧂', he: 'תבלינים ורטבים', en: 'Spices & sauces' },
-  { id: 'breakfast', emoji: '🥣', he: 'דגני בוקר וממרחים', en: 'Breakfast' },
+  { id: 'grains', emoji: '🍝', he: 'פסטה, אורז וקטניות', en: 'Pasta, rice & legumes' },
+  { id: 'canned', emoji: '🥫', he: 'שימורים', en: 'Canned & jarred' },
+  { id: 'baking', emoji: '🧁', he: 'אפייה', en: 'Baking' },
+  { id: 'nuts', emoji: '🥜', he: 'פירות יבשים ואגוזים', en: 'Nuts & dried fruit' },
+  { id: 'spices', emoji: '🧂', he: 'תבלינים, רטבים ושמנים', en: 'Spices, sauces & oils' },
+  { id: 'breakfast', emoji: '🥣', he: 'דגני בוקר, ממרחים וקפה', en: 'Cereal, spreads & coffee' },
+  { id: 'pantry', emoji: '🫙', he: 'מזווה', en: 'Pantry' },
   { id: 'snacks', emoji: '🍫', he: 'חטיפים ומתוקים', en: 'Snacks & sweets' },
   { id: 'drinks', emoji: '🥤', he: 'שתייה', en: 'Drinks' },
   { id: 'frozen', emoji: '🧊', he: 'קפואים', en: 'Frozen' },
   { id: 'cleaning', emoji: '🧽', he: 'ניקיון וכביסה', en: 'Cleaning' },
+  { id: 'disposables', emoji: '🥡', he: 'חד-פעמי ואריזה', en: 'Disposables & wraps' },
   { id: 'hygiene', emoji: '🧴', he: 'טיפוח והיגיינה', en: 'Personal care' },
+  { id: 'pharm', emoji: '💊', he: 'בריאות ותרופות', en: 'Health & pharmacy' },
   { id: 'baby', emoji: '🍼', he: 'תינוקות', en: 'Baby' },
   { id: 'pets', emoji: '🐾', he: 'חיות מחמד', en: 'Pets' },
   { id: 'home', emoji: '🏠', he: 'לבית', en: 'Household' },
@@ -46,14 +52,14 @@ const RULES = [
   ['meat','🍔','טחון','קציצ','ground','burger','המבורגר'], ['meat','🐟','דג','סלמון','טונה טרייה','fish','salmon'],
   ['meat','🍗','כרעיים','פרגיות','חזה','שוקיים','thigh','breast','drumstick'], ['meat','🌭','נקניקי','sausage','hot dog'],
   ['meat','🦃','הודו','turkey'],
-  ['deli','🥙','חומוס','hummus'], ['deli','🥙','טחינה','tahini'], ['deli','🍆','באבגנוש','baba'], ['deli','🥓','פסטרמה','נקניק','salami','pastrami','ham'],
+  ['deli','🥙','חומוס','hummus'], ['breakfast','🥙','טחינה','tahini'], ['deli','🍆','באבגנוש','baba'], ['deli','🥓','פסטרמה','נקניק','salami','pastrami','ham'],
   ['deli','🫒','זית','olive'], ['deli','🥒','חמוצ','pickle'], ['deli','🥗','סלט','salad'],
-  ['pantry','🍝','פסטה','ספגטי','פתיתים','pasta','spaghetti','noodle'], ['pantry','🍚','אורז','rice'],
-  ['pantry','🫘','שעועית','עדשים','חומוס יבש','beans','lentil','chickpea'], ['pantry','🥫','שימור','רסק','קופסת','canned','can of','tomato paste'],
-  ['pantry','🐟','טונה','tuna'], ['pantry','🌾','קמח','flour'], ['pantry','🍬','סוכר','sugar'], ['pantry','🫒','שמן','oil'],
-  ['pantry','🥣','קוסקוס','בורגול','קינואה','couscous','bulgur','quinoa'], ['pantry','🍞','פירורי לחם','breadcrumb'],
-  ['pantry','🍯','דבש','honey'], ['pantry','🥜','אגוז','שקדים','קשיו','בוטנים','nuts','almond','cashew','peanut'],
-  ['pantry','🍲','מרק','אבקת מרק','soup','stock'], ['pantry','🧁','שמרים','אבקת אפייה','סודה לשתייה','yeast','baking'],
+  ['grains','🍝','פסטה','ספגטי','פתיתים','אטריות','נודלס','pasta','spaghetti','noodle'], ['grains','🍚','אורז','rice'], ['grains','🧀','מק אנד','mac and cheese','mac & cheese'],
+  ['grains','🫘','שעועית','עדשים','חומוס יבש','גרגרי חומוס','beans','lentil','chickpea'], ['canned','🥫','שימור','רסק','רכז','קופסת','עגבניות מרוסקות','עגבניות קצוצות','עגבניות מיובשות','קרם קוקוס','חלב קוקוס','תירס שימורים','canned','can of','tomato paste','coconut milk'], ['canned','🍳','שקשוקה','shakshuka'],
+  ['canned','🐟','טונה','tuna'], ['baking','🌾','קמח','flour'], ['baking','🍬','סוכר','אבקת סוכר','sugar'], ['spices','🫒','שמן','oil'],
+  ['grains','🥣','קוסקוס','בורגול','קינואה','couscous','bulgur','quinoa'], ['baking','🍞','פירורי לחם','פנקו','breadcrumb','panko'],
+  ['breakfast','🍯','דבש','honey'], ['nuts','🥜','אגוז','שקדים','קשיו','בוטנים','פיסטוק','nuts','almond','cashew','peanut','pistachio'], ['nuts','🌰','ערמונים','chestnut'], ['nuts','🫘','תמרים','צימוקים','פירות יבשים','מיובש','dates','raisins','dried'],
+  ['pantry','🍲','מרק','אבקת מרק','soup','stock'], ['baking','🧁','שמרים','אבקת אפייה','סודה לשתייה','תמצית','וניל','קקאו','שוקולד צ׳יפס','ג׳לטין','yeast','baking','vanilla','cocoa'],
   ['spices','🧂','מלח','salt'], ['spices','🌶️','פפריקה','כמון','כורכום','קינמון','תבלין','paprika','cumin','turmeric','cinnamon','spice'],
   ['spices','🍅','קטשופ','ketchup'], ['spices','🥫','מיונז','mayo'], ['spices','🌭','חרדל','mustard'], ['spices','🍶','סויה','soy'],
   ['spices','🫙','חומץ','vinegar'], ['spices','🌶️','רוטב','sauce','ממרח שום','סילאן','silan'],
@@ -64,22 +70,31 @@ const RULES = [
   ['snacks','🍬','סוכריות','ממתק','candy','sweets'], ['snacks','🍦','גלידה','ice cream'], ['snacks','🍿','פופקורן','popcorn'],
   ['snacks','🍘','קרקר','פריכיות','cracker','rice cake'], ['snacks','🌰','גרעינים','seeds'],
   ['drinks','💧','מים','מינרלים','water'], ['drinks','🥤','קולה','ספרייט','סודה','מוגז','cola','soda','sprite'],
-  ['drinks','🧃','מיץ','juice','פטל'], ['drinks','🍷','יין','wine'], ['drinks','🍺','בירה','beer'], ['drinks','🥛','חלב שקדים','חלב סויה','חלב שיבולת','oat milk','almond milk','soy milk'],
+  ['drinks','🧃','מיץ','juice','פטל'], ['drinks','🥤','פנטה','קוקה','זירו','fanta','coke'], ['drinks','🍷','יין','wine'], ['drinks','🍺','בירה','beer'], ['drinks','🥛','חלב שקדים','חלב סויה','חלב שיבולת','oat milk','almond milk','soy milk'],
   ['frozen','🧊','קפוא','frozen'], ['frozen','🍕','פיצה','pizza'], ['frozen','🫛','אפונה','peas'], ['frozen','🥟','בורקס','burekas','dumpling','כיסונים'],
-  ['frozen','🍟','צ׳יפס קפוא','fries'],
+  ['frozen','🍟','צ׳יפס קפוא','צ׳יפס פריזר','פריזר','fries'], ['frozen','🧅','טבעות בצל','onion rings'], ['frozen','🍦','ארטיק','popsicle'],
   ['cleaning','🧻','נייר טואלט','טואלט','toilet paper'], ['cleaning','🧻','מגבות נייר','נייר סופג','paper towel'],
   ['cleaning','🧼','סבון כלים','נוזל כלים','dish soap'], ['cleaning','🧺','אבקת כביסה','ג׳ל כביסה','מרכך','detergent','laundry','softener'],
   ['cleaning','🧽','ספוג','sponge'], ['cleaning','🧴','אקונומיקה','בליץ','מנקה','סנו','bleach','cleaner'],
-  ['cleaning','🗑️','שקיות זבל','שקית זבל','garbage bag','trash bag','bin bag'], ['cleaning','📦','נייר כסף','ניילון נצמד','שקיות','foil','cling','bags'],
+  ['disposables','🗑️','שקיות זבל','שקית זבל','garbage bag','trash bag','bin bag'], ['disposables','📦','נייר כסף','נייר אפייה','ניילון נצמד','שקיות','foil','baking paper','cling','bags'], ['disposables','🥤','חד"פ','חד פעמי','כוסות','צלחות','מפיות','סכו"ם','disposable','cups','plates','napkins'],
   ['cleaning','🧽','מטליות','wipes'], ['cleaning','💊','טבליות למדיח','מדיח','dishwasher'],
   ['hygiene','🧴','שמפו','shampoo'], ['hygiene','🧴','מרכך שיער','conditioner'], ['hygiene','🧼','סבון','soap'],
   ['hygiene','🪥','משחת שיניים','מברשת שיניים','toothpaste','toothbrush'], ['hygiene','🧴','דאודורנט','deodorant'],
   ['hygiene','🧻','טישו','tissues'], ['hygiene','🪒','סכין גילוח','razor'], ['hygiene','🧴','קרם','cream','lotion'],
-  ['hygiene','🩹','פלסטר','bandaid','plaster'], ['hygiene','💊','אקמול','נורופן','תרופ','vitamin','ויטמין','medicine'],
+  ['pharm','🩹','פלסטר','bandaid','plaster'], ['pharm','💊','אקמול','נורופן','תרופ','vitamin','ויטמין','לציטין','אומגה','טרילפטין','medicine','omega'],
   ['hygiene','🧽','תחבושות','טמפונים','pads','tampon'],
   ['baby','🍼','חיתול','האגיס','טיטולים','diaper','nappies'], ['baby','🧻','מגבונים','baby wipes'], ['baby','🍼','מטרנה','סימילאק','formula'],
   ['pets','🐶','אוכל לכלב','כלב','dog'], ['pets','🐱','אוכל לחתול','חתול','חול לחתול','cat'],
   ['home','💡','נורה','נורות','bulb'], ['home','🔋','סוללות','בטריות','batter'], ['home','🕯️','נרות','candle'],
+  ['produce','🫜','סלק','beet'], ['produce','🥬','קולורבי','kohlrabi'],
+  ['dairy','🧀','צ׳דר','צדר','גאודה','עזים'], ['deli','🧈','טופו','tofu'],
+  ['spices','🍛','מחית','קארי','curry'], ['spices','🧂','פלפל שחור','black pepper'],
+  ['breakfast','🍁','מייפל','maple'], ['breakfast','🥣','טעמי'], ['breakfast','☕','טייסטרס','נס קפה','decaf'],
+  ['snacks','🥨','טוויסט','קראנץ','טיק טק','פתי בר','חטיפ','ביסקוויט','וופל','bar','snack'],
+  ['cleaning','🧽','אנטיקאלק','ריצפז','רסס','מבריק','כפפות','סנו','gloves'],
+  ['hygiene','🧴','אלכוג׳ל','ג׳ל ידיים','מקלות אוזניים','פינצטה','גומיות','קיסמים','hand gel','cotton buds','tweezers'],
+  ['baby','🍼','תמ\"ל','מוצצ','החתלה','משטחי','pacifier'],
+  ['home','🛏️','כריות','מצעים','pillow'],
 ];
 
 export function stripNorm(s) {
@@ -98,12 +113,15 @@ const PREPARED = RULES.map(([cat, emoji, ...kws]) => ({ cat, emoji, kws: kws.map
 
 export function guess(name) {
   const n = ' ' + stripNorm(name) + ' ';
+  let best = null;
   for (const r of PREPARED) {
-    const k = r.k;
-    // match keyword as a word or word-prefix (handles plurals / ה prefix)
-    if (n.includes(' ' + k) || n.includes(' ה' + k) || n.includes(' ו' + k)) return { category: r.cat, emoji: r.emoji };
+    // keyword must start a word (optionally after a ה/ו prefix)
+    for (const pre of [' ', ' ה', ' ו']) {
+      const i = n.indexOf(pre + r.k);
+      if (i >= 0 && (!best || i < best.i || (i === best.i && r.k.length > best.k.length))) best = { i, k: r.k, cat: r.cat, emoji: r.emoji };
+    }
   }
-  return { category: 'other', emoji: null };
+  return best ? { category: best.cat, emoji: best.emoji } : { category: 'other', emoji: null };
 }
 
 export function emojiFor(item) {
