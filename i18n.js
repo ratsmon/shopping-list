@@ -1,7 +1,7 @@
 export const STR = {
   he: {
     appName: 'רשימת קניות', tagline: 'קניות ביחד, בלי בלגן',
-    email: 'כתובת אימייל', sendLink: 'שלחו לי קישור כניסה ✨', linkSent: 'נשלח! בדקו את המייל ולחצו על הקישור 📬',
+    email: 'כתובת אימייל', password: 'סיסמה (6 תווים לפחות)', signIn: 'כניסה 🚀', pwHint: 'פעם ראשונה? אותה כניסה יוצרת לכם חשבון.', wrongPw: 'הסיסמה לא נכונה', confirmNeeded: 'נשלח מייל אישור, לחצו עליו ואז היכנסו שוב', sendLink: 'או: שלחו לי קישור כניסה למייל', linkSent: 'נשלח! בדקו את המייל ולחצו על הקישור 📬',
     orCode: 'או הקלידו את הקוד מהמייל', verify: 'כניסה',
     yourName: 'איך קוראים לך?', householdName: 'שם הבית', householdPh: 'למשל: הבית של כהן',
     createHousehold: 'יצירת בית חדש 🏡', joinHousehold: 'הצטרפות לבית קיים', inviteCode: 'קוד הזמנה', join: 'הצטרפות',
@@ -25,7 +25,7 @@ export const STR = {
   },
   en: {
     appName: 'Shopping List', tagline: 'Shop together, minus the chaos',
-    email: 'Email address', sendLink: 'Email me a sign-in link ✨', linkSent: 'Sent! Check your email and tap the link 📬',
+    email: 'Email address', password: 'Password (6+ characters)', signIn: 'Sign in 🚀', pwHint: 'First time? The same button creates your account.', wrongPw: 'Wrong password', confirmNeeded: 'We sent a confirmation email. Tap it, then sign in again', sendLink: 'or: email me a sign-in link', linkSent: 'Sent! Check your email and tap the link 📬',
     orCode: 'or type the code from the email', verify: 'Sign in',
     yourName: "What's your name?", householdName: 'Household name', householdPh: 'e.g. The Cohens',
     createHousehold: 'Create a household 🏡', joinHousehold: 'Join an existing household', inviteCode: 'Invite code', join: 'Join',

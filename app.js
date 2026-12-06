@@ -265,10 +265,11 @@ function renderLogin() {
     <div class="logo">🛒</div><h1>${t().appName}</h1><p class="sub">${t().tagline}</p>
     <form id="loginForm" class="card">
       <input id="email" type="email" required placeholder="${t().email}" autocomplete="email" dir="ltr">
-      <button class="primary">${t().sendLink}</button>
+      <input id="password" type="password" required minlength="6" placeholder="${t().password}" autocomplete="current-password" dir="ltr">
+      <button class="primary">${t().signIn}</button>
+      <p class="muted center small">${t().pwHint}</p>
       <div id="loginMsg" class="msg"></div>
-      <div id="otpBox" hidden><p class="muted">${t().orCode}</p>
-        <div class="row"><input id="otp" inputmode="numeric" maxlength="10" dir="ltr" placeholder="123456"><button type="button" class="primary" data-act="otp">${t().verify}</button></div></div>
+      <button type="button" class="ghost" data-act="magic">${t().sendLink}</button>
     </form>
     <button class="ghost" data-act="lang">${t().language}</button></div>`;
 }
@@ -523,10 +524,10 @@ document.addEventListener('click', async ev => {
       try { const hid = await run(sb.rpc('join_household', { p_code: code, p_display_name: dn })); localStorage.removeItem('pendingJoin'); await loadHouseholds(); await loadHousehold(hid); render(); } catch { b.disabled = false; }
       break;
     }
-    case 'otp': {
-      const email = $('#email').value.trim(), token = $('#otp').value.trim();
-      const { error } = await sb.auth.verifyOtp({ email, token, type: 'email' });
-      if (error) { $('#loginMsg').textContent = error.message; shake(b); }
+    case 'magic': {
+      const email = $('#email').value.trim(); if (!email) return shake($('#email'));
+      const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+      $('#loginMsg').textContent = error ? error.message : t().linkSent;
       break;
     }
   }
@@ -537,11 +538,18 @@ document.addEventListener('submit', async ev => {
   if (ev.target.id === 'addForm') { ev.preventDefault(); submitAdd(); }
   if (ev.target.id === 'loginForm') {
     ev.preventDefault();
-    const email = $('#email').value.trim(); const btn = ev.target.querySelector('button.primary'); btn.disabled = true;
-    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+    const email = $('#email').value.trim(), password = $('#password').value; const btn = ev.target.querySelector('button.primary'); btn.disabled = true;
+    let { data, error } = await sb.auth.signInWithPassword({ email, password });
+    if (error && /invalid/i.test(error.message)) {
+      // first time with this email: create the account
+      const r = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
+      if (!r.error && !r.data.session) { error = { message: t().confirmNeeded }; }
+      else if (r.error && /already/i.test(r.error.message)) { error = { message: t().wrongPw }; }
+      else error = r.error;
+    }
     btn.disabled = false;
-    $('#loginMsg').textContent = error ? error.message : t().linkSent;
-    if (!error) $('#otpBox').hidden = false;
+    $('#loginMsg').textContent = error ? error.message : '';
+    if (error) shake(btn);
   }
 });
 function submitAdd() {
