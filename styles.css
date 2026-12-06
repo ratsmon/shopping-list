@@ -157,3 +157,5 @@ input:focus { border-color: var(--accent); }
 .alt summary { cursor: pointer; color: var(--muted); text-align: center; padding: 6px; list-style: none; text-decoration: underline; }
 .alt summary::-webkit-details-marker { display: none; }
 #loginForm { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.icon-btn.armed { width: auto; padding: 0 14px; border-radius: 999px; background: #d9462b; color: #fff; font-size: .9rem; font-weight: 700; animation: pop .25s; }
+.offline { font-size: 1.1rem; opacity: .7; animation: bob 1.6s ease-in-out infinite; filter: grayscale(1); }

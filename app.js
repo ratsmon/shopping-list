@@ -84,6 +84,12 @@ async function loadHouseholds() {
 }
 async function loadHousehold(hid) {
   S.hid = hid; localStorage.setItem('hid', hid);
+  S.listId = null; S.filter.clear();
+  await fetchData();
+  subscribe();
+}
+async function fetchData() {
+  const hid = S.hid;
   const [l, i, e, m] = await Promise.all([
     sb.from('lists').select('*').eq('household_id', hid).order('created_at'),
     sb.from('items').select('*').eq('household_id', hid),
@@ -91,20 +97,19 @@ async function loadHousehold(hid) {
     sb.from('household_members').select('user_id, display_name').eq('household_id', hid),
   ]);
   for (const r of [l, i, e, m]) if (r.error) throw r.error;
+  if (hid !== S.hid) return;
   S.lists = l.data; S.members = m.data;
   S.items = new Map(i.data.map(x => [x.id, x]));
   S.entries = new Map(e.data.map(x => [x.id, x]));
-  const def = S.lists.find(x => x.is_default) || S.lists[0];
-  S.listId = def?.id || null;
-  S.filter.clear();
-  subscribe();
+  if (!S.lists.some(x => x.id === S.listId)) S.listId = (S.lists.find(x => x.is_default) || S.lists[0])?.id || null;
 }
 function memberName(id) { return S.members.find(m => m.user_id === id)?.display_name || t().someone; }
 
 function subscribe() {
-  if (S.channel) sb.removeChannel(S.channel);
+  const old = S.channel; S.channel = null;
+  if (old) sb.removeChannel(old);
   const f = `household_id=eq.${S.hid}`;
-  S.channel = sb.channel('hh-' + S.hid)
+  S.channel = sb.channel('hh-' + S.hid + '-' + Date.now())
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'entries', filter: f }, p => onEntry(p.new, null))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'entries', filter: f }, p => onEntry(p.new, S.entries.get(p.new.id)))
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'entries' }, p => { if (S.entries.delete(p.old.id)) render(); })
@@ -117,10 +122,33 @@ function subscribe() {
       const i = S.lists.findIndex(x => x.id === p.old.id);
       if (i >= 0) { S.lists.splice(i, 1); if (S.listId === p.old.id) S.listId = (S.lists.find(x => x.is_default) || S.lists[0])?.id; render(); }
     })
-    .subscribe(status => { if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') toast(t().offline); if (status === 'SUBSCRIBED' && S._wasDown) { S._wasDown = false; resync(); } if (status !== 'SUBSCRIBED') S._wasDown = true; });
+    .subscribe(status => onStatus(ch, status));
+  const ch = S.channel;
 }
-async function resync() { try { const keep = S.listId; await loadHousehold(S.hid); if (S.lists.some(l => l.id === keep)) S.listId = keep; render(); } catch {} }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.hid) resync(); });
+let downTimer = null;
+function setOffline(v) { if (S.offline !== v) { S.offline = v; render(); } }
+function onStatus(ch, status) {
+  if (ch !== S.channel) return; // an old channel we replaced
+  if (status === 'SUBSCRIBED') {
+    clearTimeout(downTimer); downTimer = null; setOffline(false);
+    if (S._needSync) { S._needSync = false; refresh(); }
+    return;
+  }
+  // CHANNEL_ERROR / TIMED_OUT / CLOSED: realtime retries by itself; only speak up if it stays down
+  S._needSync = true;
+  if (!downTimer) downTimer = setTimeout(() => {
+    downTimer = null;
+    if (S.channel?.state !== 'joined') { setOffline(true); subscribe(); }
+  }, 6000);
+}
+async function refresh() { if (!S.hid) return; try { await fetchData(); render(); } catch (e) { console.warn('refresh failed', e); } }
+function wake() {
+  if (!S.hid) return;
+  refresh();
+  if (S.channel?.state !== 'joined') subscribe();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
+window.addEventListener('online', wake);
 
 async function ensureMember(id) {
   if (!id || S.members.some(m => m.user_id === id)) return;
@@ -203,7 +231,9 @@ function render() {
     <header class="top">
       <button class="list-pill" data-act="lists"><span class="em">${esc(list?.emoji || '🛒')}</span><span>${esc(list?.name || '')}</span><span class="chev">▾</span></button>
       <div class="top-actions">
+        ${S.offline ? `<span class="offline" title="${t().offline}">📡</span>` : ''}
         <span class="count-badge" title="">${needed.length}</span>
+        ${entries.length ? `<button class="icon-btn" data-act="clearAll" aria-label="${t().clearAll}" title="${t().clearAll}">🧹</button>` : ''}
         <button class="icon-btn" data-act="menu" aria-label="${t().menu}">☰</button>
       </div>
     </header>
@@ -442,13 +472,10 @@ document.addEventListener('click', async ev => {
     case 'edit': { ev.stopPropagation(); const e = S.entries.get(id); itemSheet(e.item_id, e.id); break; }
     case 'filter': if (!v) S.filter.clear(); else S.filter.has(v) ? S.filter.delete(v) : S.filter.add(v); render(); break;
     case 'toggleDone': S.showDone = !S.showDone; localStorage.setItem('showDone', S.showDone ? '1' : '0'); render(); break;
-    case 'clearDone': {
-      const done = [...S.entries.values()].filter(e => e.list_id === S.listId && e.status === 'done');
-      done.forEach(e => S.entries.delete(e.id)); render(); buzz(20);
-      const ids = done.map(e => e.id);
-      const del = setTimeout(() => run(sb.from('entries').delete().in('id', ids)), 5000);
-      toast(t().cleared(done.length), { label: t().undo, fn: () => { clearTimeout(del); done.forEach(e => S.entries.set(e.id, e)); render(); } });
-      break;
+    case 'clearDone': clearEntries(e => e.status === 'done'); break;
+    case 'clearAll': {
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().clearAllQ; buzz(10); setTimeout(() => { if (b.isConnected) { b.classList.remove('armed'); b.textContent = '🧹'; } }, 3000); return; }
+      clearEntries(() => true); break;
     }
     case 'sug': { const it = S.items.get(id); $('#addInput').value = ''; await addTexts([it.name]); $('#addInput').focus(); break; }
     case 'lists': listsSheet(); break;
@@ -525,6 +552,14 @@ document.addEventListener('click', async ev => {
     }
   }
 });
+function clearEntries(pred) {
+  const gone = [...S.entries.values()].filter(e => e.list_id === S.listId && pred(e));
+  if (!gone.length) return;
+  gone.forEach(e => S.entries.delete(e.id)); render(); buzz(20);
+  const ids = gone.map(e => e.id);
+  const del = setTimeout(() => run(sb.from('entries').delete().in('id', ids)), 5000);
+  toast(t().cleared(gone.length), { label: t().undo, fn: () => { clearTimeout(del); gone.forEach(e => S.entries.set(e.id, e)); render(); } });
+}
 function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
 
 document.addEventListener('submit', async ev => {
