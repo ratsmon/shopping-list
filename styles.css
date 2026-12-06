@@ -208,3 +208,15 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
   box-shadow: 2px 6px 14px rgba(0,0,0,.18); }
 #toast.show { transform: translate(-50%, 0) rotate(-1.5deg); opacity: 1; pointer-events: auto; }
 #toast button { color: var(--red); font-weight: 700; text-decoration: underline; }
+
+/* swipe to erase */
+.tile { touch-action: pan-y; overflow: hidden; }
+.tile > * { translate: var(--dx, 0px) 0; }
+.tile:not(.swiping) > * { transition: translate .2s ease; }
+.tile.swiping { background: rgba(200,55,45,calc(var(--p, 0) * .10)); }
+.tile.swiping::before { content: '🧽 ' attr(data-erase); position: absolute; top: 50%; transform: translateY(-50%);
+  color: var(--red); font-weight: 600; opacity: var(--p, 0); pointer-events: none; right: 16px; left: auto; }
+.tile.swiping.from-left::before { left: 16px; right: auto; }
+.tile.swiping.erase-ready::before { font-size: 1.15rem; }
+.tile.erasing > * { transition: translate .18s ease-in, opacity .18s; opacity: 0; }
+.tile.erasing { transition: background .18s; }

@@ -268,7 +268,7 @@ function hue(id) { return { produce: 120, bakery: 35, dairy: 205, meat: 0, deli:
 function tile(e) {
   const it = S.items.get(e.item_id);
   const who = e.status === 'done' && e.updated_by && e.updated_by !== S.user.id ? `<span class="who">${esc(memberName(e.updated_by).slice(0, 1))}</span>` : '';
-  return `<div class="tile ${e.status}" data-act="tick" data-id="${e.id}" role="button" tabindex="0">
+  return `<div class="tile ${e.status}" data-erase="${esc(t().erase)}" data-act="tick" data-id="${e.id}" role="button" tabindex="0">
     <span class="box" aria-hidden="true"></span>
     <span class="nm">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}
       ${e.note ? `<small class="note">${esc(e.note)}</small>` : ''}
@@ -446,13 +446,54 @@ function toast(msg, action) {
 }
 
 // ---------- events ----------
-let pressTimer, pressed = false;
+let pressTimer, pressed = false, swipe = null;
 app.addEventListener('pointerdown', ev => {
   const tl = ev.target.closest('.tile'); if (!tl || ev.target.closest('.dots')) return;
   pressed = false; clearTimeout(pressTimer);
-  pressTimer = setTimeout(() => { pressed = true; buzz(25); const e = S.entries.get(tl.dataset.id); if (e) itemSheet(e.item_id, e.id); }, 480);
+  swipe = { tl, x: ev.clientX, y: ev.clientY, dx: 0, on: false, id: ev.pointerId };
+  pressTimer = setTimeout(() => { if (swipe?.on) return; pressed = true; buzz(25); const e = S.entries.get(tl.dataset.id); if (e) itemSheet(e.item_id, e.id); }, 480);
 });
-['pointerup', 'pointercancel', 'pointerleave', 'scroll'].forEach(n => app.addEventListener(n, () => clearTimeout(pressTimer), true));
+app.addEventListener('pointermove', ev => {
+  if (!swipe || ev.pointerId !== swipe.id) return;
+  const dx = ev.clientX - swipe.x, dy = ev.clientY - swipe.y;
+  if (!swipe.on) {
+    if (Math.abs(dy) > 12) { clearTimeout(pressTimer); swipe = null; return; } // vertical scroll wins
+    if (Math.abs(dx) < 12) return;
+    swipe.on = true; clearTimeout(pressTimer); swipe.tl.classList.add('swiping');
+    try { swipe.tl.setPointerCapture(ev.pointerId); } catch {}
+  }
+  swipe.dx = dx;
+  const w = swipe.tl.offsetWidth, p = Math.min(1, Math.abs(dx) / (w * 0.35));
+  swipe.tl.style.setProperty('--dx', dx + 'px');
+  swipe.tl.style.setProperty('--p', p);
+  swipe.tl.classList.toggle('erase-ready', p >= 1);
+  swipe.tl.classList.toggle('from-left', dx > 0);
+});
+function endSwipe(ev) {
+  clearTimeout(pressTimer);
+  if (!swipe) return;
+  const sw = swipe; swipe = null;
+  if (!sw.on) return;
+  pressed = true; // swallow the click that follows
+  setTimeout(() => { pressed = false; }, 50);
+  const w = sw.tl.offsetWidth;
+  if (ev.type === 'pointerup' && Math.abs(sw.dx) >= w * 0.35) {
+    buzz(18);
+    sw.tl.classList.add('erasing'); sw.tl.style.setProperty('--dx', (sw.dx > 0 ? w : -w) + 'px');
+    const e = S.entries.get(sw.tl.dataset.id);
+    setTimeout(() => e && removeWithUndo(e), 180);
+  } else {
+    sw.tl.classList.remove('swiping', 'erase-ready'); sw.tl.style.setProperty('--dx', '0px'); sw.tl.style.setProperty('--p', 0);
+  }
+}
+app.addEventListener('pointerup', endSwipe);
+app.addEventListener('pointercancel', endSwipe);
+app.addEventListener('scroll', () => clearTimeout(pressTimer), true);
+function removeWithUndo(e) {
+  S.entries.delete(e.id); render();
+  const del = setTimeout(() => run(sb.from('entries').delete().eq('id', e.id)), 4500);
+  toast(t().removed, { label: t().undo, fn: () => { clearTimeout(del); S.entries.set(e.id, e); render(); flash(e.id); } });
+}
 app.addEventListener('contextmenu', ev => { if (ev.target.closest('.tile')) ev.preventDefault(); });
 
 document.addEventListener('click', async ev => {
@@ -505,9 +546,7 @@ document.addEventListener('click', async ev => {
     case 'unlabel': { const it = S.items.get(sh.dataset.item); setLabels(it, (it.labels || []).filter(x => x !== v), sh.dataset.entry); render(); break; }
     case 'removeEntry': {
       const e = S.entries.get(sh.dataset.entry); $('.sheet-wrap')._onClose = null; closeSheet();
-      S.entries.delete(e.id); render();
-      const del = setTimeout(() => run(sb.from('entries').delete().eq('id', e.id)), 4000);
-      toast(t().removed, { label: t().undo, fn: () => { clearTimeout(del); S.entries.set(e.id, e); render(); } });
+      removeWithUndo(e);
       break;
     }
     case 'addKnown': { const it = S.items.get(sh.dataset.item); closeSheet(); await addTexts([it.name]); break; }
