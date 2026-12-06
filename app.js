@@ -298,8 +298,8 @@ function hue(id) { return { produce: 120, bakery: 35, dairy: 205, meat: 0, deli:
 function tile(e) {
   const it = S.items.get(e.item_id);
   const who = e.status === 'done' && e.updated_by && e.updated_by !== S.user.id ? `<span class="who">${esc(memberName(e.updated_by).slice(0, 1))}</span>` : '';
-  return `<div class="tile ${e.status}" data-erase="${esc(t().erase)}" data-act="tick" data-id="${e.id}" role="button" tabindex="0">
-    <span class="box" aria-hidden="true"></span>
+  return `<div class="tile ${e.status}" data-erase="${esc(t().erase)}" data-act="edit" data-id="${e.id}">
+    <button class="tickbtn" data-act="tick" data-id="${e.id}" aria-label="✓"><span class="box"></span></button>
     <span class="nm">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}
       ${e.note ? `<small class="note">${esc(e.note)}</small>` : ''}
       ${(it.labels || []).length ? `<small class="lbls">${it.labels.map(l => `<i>${esc(l)}</i>`).join('')}</small>` : ''}</span>
@@ -478,7 +478,7 @@ function toast(msg, action) {
 // ---------- events ----------
 let pressTimer, pressed = false, swipe = null;
 app.addEventListener('pointerdown', ev => {
-  const tl = ev.target.closest('.tile'); if (!tl || ev.target.closest('.dots')) return;
+  const tl = ev.target.closest('.tile'); if (!tl || ev.target.closest('.dots, .tickbtn')) { if (tl) { pressed = false; clearTimeout(pressTimer); } if (tl) swipe = { tl, x: ev.clientX, y: ev.clientY, dx: 0, on: false, id: ev.pointerId }; return; }
   pressed = false; clearTimeout(pressTimer);
   swipe = { tl, x: ev.clientX, y: ev.clientY, dx: 0, on: false, id: ev.pointerId };
   pressTimer = setTimeout(() => { if (swipe?.on) return; pressed = true; buzz(25); const e = S.entries.get(tl.dataset.id); if (e) itemSheet(e.item_id, e.id); }, 480);
@@ -536,11 +536,11 @@ document.addEventListener('click', async ev => {
       const e = S.entries.get(id); if (!e) return;
       const next = e.status === 'done' ? 'needed' : 'done';
       buzz(next === 'done' ? 15 : 8);
-      b.classList.add(next === 'done' ? 'ticking' : 'unticking');
+      ev.stopPropagation(); b.closest('.tile')?.classList.add(next === 'done' ? 'ticking' : 'unticking');
       setTimeout(() => setEntry(e, { status: next }), next === 'done' ? 260 : 120);
       break;
     }
-    case 'edit': { ev.stopPropagation(); const e = S.entries.get(id); itemSheet(e.item_id, e.id); break; }
+    case 'edit': { if (pressed) { pressed = false; return; } ev.stopPropagation(); const e = S.entries.get(id); if (e) itemSheet(e.item_id, e.id); break; }
     case 'filter': if (!v) S.filter.clear(); else S.filter.has(v) ? S.filter.delete(v) : S.filter.add(v); render(); break;
     case 'toggleDone': S.showDone = !S.showDone; localStorage.setItem('showDone', S.showDone ? '1' : '0'); render(); break;
     case 'clearDone': clearEntries(e => e.status === 'done'); break;
@@ -649,7 +649,6 @@ function submitAdd() {
 document.addEventListener('keydown', ev => {
   if (ev.target.id === 'addInput' && ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submitAdd(); }
   if (ev.key === 'Escape') closeSheet();
-  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList?.contains('tile')) { ev.preventDefault(); ev.target.click(); }
 });
 document.addEventListener('input', ev => {
   if (ev.target.id === 'addInput') { const el = ev.target; el.style.height = ''; el.style.height = Math.min(el.scrollHeight, 140) + 'px'; renderSuggest(); }

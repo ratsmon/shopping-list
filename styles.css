@@ -220,3 +220,8 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 .tile.swiping.erase-ready::before { font-size: 1.15rem; }
 .tile.erasing > * { transition: translate .18s ease-in, opacity .18s; opacity: 0; }
 .tile.erasing { transition: background .18s; }
+
+/* only the checkbox ticks; it gets a finger-sized hit area */
+.tickbtn { position: absolute; top: 0; bottom: 0; inset-inline-start: 0; width: 50px; z-index: 2; }
+.tickbtn .box { top: calc(50% - 11px); }
+.tickbtn:active .box { background: var(--hl); }
