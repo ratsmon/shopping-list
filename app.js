@@ -245,12 +245,12 @@ function render() {
       ${!entries.length ? `<div class="empty"><div class="big">🧺</div><h2>${t().emptyTitle}</h2><p>${t().emptySub}</p></div>` : ''}
       ${groups.map(g => `<section class="cat" style="--hue:${hue(g.c.id)}">
         <h3><span>${g.c.emoji}</span> ${esc(g.c[S.lang])} <small>${g.es.length}</small></h3>
-        <div class="grid">${g.es.map(tile).join('')}</div></section>`).join('')}
-      ${pending.length ? `<section class="cat pending"><h3>${t().pending} <small>${pending.length}</small></h3><div class="grid">${pending.sort(byName).map(tile).join('')}</div></section>` : ''}
+        <div class="rows">${g.es.map(tile).join('')}</div></section>`).join('')}
+      ${pending.length ? `<section class="cat pending"><h3>${t().pending} <small>${pending.length}</small></h3><div class="rows">${pending.sort(byName).map(tile).join('')}</div></section>` : ''}
       ${done.length ? `<section class="cat donesec"><h3>${t().done} <small>${done.length}</small>
           <span class="sp"></span><button class="mini" data-act="toggleDone">${S.showDone ? t().hideDone : t().showDone}</button>
           <button class="mini warn" data-act="clearDone">${t().clearDone} 🧹</button></h3>
-        ${S.showDone ? `<div class="grid">${done.sort(byName).map(tile).join('')}</div>` : ''}</section>` : ''}
+        ${S.showDone ? `<div class="rows">${done.sort(byName).map(tile).join('')}</div>` : ''}</section>` : ''}
       <div class="spacer"></div>
     </main>
     <div class="addbar">
@@ -269,7 +269,7 @@ function tile(e) {
   const it = S.items.get(e.item_id);
   const who = e.status === 'done' && e.updated_by && e.updated_by !== S.user.id ? `<span class="who">${esc(memberName(e.updated_by).slice(0, 1))}</span>` : '';
   return `<div class="tile ${e.status}" data-act="tick" data-id="${e.id}" role="button" tabindex="0">
-    <span class="em">${emojiFor(it)}</span>
+    <span class="box" aria-hidden="true"></span>
     <span class="nm">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}
       ${e.note ? `<small class="note">${esc(e.note)}</small>` : ''}
       ${(it.labels || []).length ? `<small class="lbls">${it.labels.map(l => `<i>${esc(l)}</i>`).join('')}</small>` : ''}</span>
