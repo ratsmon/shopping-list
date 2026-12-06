@@ -1,0 +1,1 @@
+-- applied via Supabase MCP as migration init_schema on 2026-12-06; see Supabase dashboard > Database > Migrations

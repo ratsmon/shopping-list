@@ -1,0 +1,589 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { STR } from './i18n.js';
+import { CATEGORIES, CAT, guess, stripNorm, emojiFor } from './categories.js';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => crypto.randomUUID();
+const buzz = (ms = 12) => { try { navigator.vibrate?.(ms); } catch {} };
+
+// ---------- state ----------
+const S = {
+  lang: localStorage.getItem('lang') || 'he',
+  user: null,
+  households: [], hid: null, members: [],
+  lists: [], listId: null,
+  items: new Map(), entries: new Map(),
+  filter: new Set(), showDone: localStorage.getItem('showDone') !== '0',
+  channel: null,
+};
+const t = () => STR[S.lang];
+const myName = () => localStorage.getItem('displayName') || '';
+
+const pendingJoin = new URLSearchParams(location.search).get('join');
+if (pendingJoin) {
+  localStorage.setItem('pendingJoin', pendingJoin);
+  history.replaceState(null, '', location.pathname + location.hash);
+}
+
+function applyLang() {
+  document.documentElement.lang = S.lang;
+  document.documentElement.dir = S.lang === 'he' ? 'rtl' : 'ltr';
+  document.title = t().appName;
+}
+applyLang();
+
+// ---------- parsing ----------
+export function splitPasted(text) {
+  return text.split(/\r?\n|,|،|;|\t/)
+    .map(s => s.replace(/^\s*(?:[-*•·▪◦►✔✓☐☑🔲⬜]|\[\s?[xX✓]?\s?\])\s*/u, '').replace(/^\s*\d+[.)]\s+/, '').trim())
+    .filter(Boolean);
+}
+export function parseLine(s) {
+  let name = s.trim(), qty = null, m;
+  if ((m = name.match(/^(\d+(?:[.,]\d+)?)\s*[xX×]?\s+(.+)$/))) { qty = m[1]; name = m[2]; }
+  else if ((m = name.match(/^(.+?)\s*[xX×]\s*(\d+(?:[.,]\d+)?)$/))) { name = m[1]; qty = m[2]; }
+  else if ((m = name.match(/^(.+?)\s+(\d+)$/))) { name = m[1]; qty = m[2]; }
+  return { name: name.trim(), qty };
+}
+function stems(n) {
+  const out = new Set([n]);
+  for (const suf of ['ים', 'ות', 'ה', 'es', 's']) if (n.length > suf.length + 2 && n.endsWith(suf)) out.add(n.slice(0, -suf.length));
+  if (n.startsWith('ה') && n.length > 3) out.add(n.slice(1));
+  return out;
+}
+function lev1(a, b) { // is edit distance <= 1
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, d = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++d > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return d + (a.length - i) + (b.length - j) <= 1;
+}
+function findItem(name) {
+  const n = stripNorm(name);
+  const all = [...S.items.values()];
+  let hit = all.find(it => it.norm === n);
+  if (hit) return hit;
+  const st = stems(n);
+  hit = all.find(it => [...stems(it.norm)].some(x => st.has(x)));
+  if (hit) return hit;
+  if (n.length >= 5) hit = all.find(it => it.norm.length >= 5 && lev1(it.norm, n));
+  return hit || null;
+}
+
+// ---------- data ----------
+async function loadHouseholds() {
+  const { data, error } = await sb.from('household_members').select('household_id, display_name, households(id,name,invite_code)').eq('user_id', S.user.id);
+  if (error) throw error;
+  S.households = data.map(r => r.households).filter(Boolean);
+}
+async function loadHousehold(hid) {
+  S.hid = hid; localStorage.setItem('hid', hid);
+  const [l, i, e, m] = await Promise.all([
+    sb.from('lists').select('*').eq('household_id', hid).order('created_at'),
+    sb.from('items').select('*').eq('household_id', hid),
+    sb.from('entries').select('*').eq('household_id', hid),
+    sb.from('household_members').select('user_id, display_name').eq('household_id', hid),
+  ]);
+  for (const r of [l, i, e, m]) if (r.error) throw r.error;
+  S.lists = l.data; S.members = m.data;
+  S.items = new Map(i.data.map(x => [x.id, x]));
+  S.entries = new Map(e.data.map(x => [x.id, x]));
+  const def = S.lists.find(x => x.is_default) || S.lists[0];
+  S.listId = def?.id || null;
+  S.filter.clear();
+  subscribe();
+}
+function memberName(id) { return S.members.find(m => m.user_id === id)?.display_name || t().someone; }
+
+function subscribe() {
+  if (S.channel) sb.removeChannel(S.channel);
+  const f = `household_id=eq.${S.hid}`;
+  S.channel = sb.channel('hh-' + S.hid)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'entries', filter: f }, p => onEntry(p.new, null))
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'entries', filter: f }, p => onEntry(p.new, S.entries.get(p.new.id)))
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'entries' }, p => { if (S.entries.delete(p.old.id)) render(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'items', filter: f }, p => { if (p.new?.id) { S.items.set(p.new.id, p.new); render(); } })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'items' }, p => { if (S.items.delete(p.old.id)) render(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'lists', filter: f }, p => {
+      if (p.new?.id) { const i = S.lists.findIndex(x => x.id === p.new.id); i >= 0 ? (S.lists[i] = p.new) : S.lists.push(p.new); if (p.new.is_default) S.lists.forEach(x => { if (x.id !== p.new.id) x.is_default = false; }); render(); }
+    })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'lists' }, p => {
+      const i = S.lists.findIndex(x => x.id === p.old.id);
+      if (i >= 0) { S.lists.splice(i, 1); if (S.listId === p.old.id) S.listId = (S.lists.find(x => x.is_default) || S.lists[0])?.id; render(); }
+    })
+    .subscribe(status => { if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') toast(t().offline); if (status === 'SUBSCRIBED' && S._wasDown) { S._wasDown = false; resync(); } if (status !== 'SUBSCRIBED') S._wasDown = true; });
+}
+async function resync() { try { const keep = S.listId; await loadHousehold(S.hid); if (S.lists.some(l => l.id === keep)) S.listId = keep; render(); } catch {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.hid) resync(); });
+
+async function ensureMember(id) {
+  if (!id || S.members.some(m => m.user_id === id)) return;
+  const { data } = await sb.from('household_members').select('user_id, display_name').eq('household_id', S.hid);
+  if (data) S.members = data;
+}
+async function onEntry(row, prev) {
+  await ensureMember(row.updated_by);
+  const local = S.entries.get(row.id);
+  if (local && local._v && new Date(local.updated_at) > new Date(row.updated_at)) return; // stale echo
+  S.entries.set(row.id, row);
+  if (row.updated_by && row.updated_by !== S.user.id && row.list_id === S.listId) {
+    const it = S.items.get(row.item_id);
+    if (it && prev && prev.status !== 'done' && row.status === 'done') toast(t().ticked(memberName(row.updated_by), it.name));
+    else if (it && !prev) toast(t().addedBy(memberName(row.updated_by), it.name));
+  }
+  render();
+}
+
+async function run(q) { const { data, error } = await q; if (error) { console.error(error); toast(t().error); throw error; } return data; }
+
+function setEntry(e, patch) {
+  Object.assign(e, patch, { updated_at: new Date().toISOString(), updated_by: S.user.id, _v: 1 });
+  render();
+  return run(sb.from('entries').update(patch).eq('id', e.id));
+}
+
+async function addTexts(texts, { quiet = false } = {}) {
+  const newItems = [], newEntries = [], revived = [];
+  let skipped = 0; const seen = new Set();
+  for (const raw of texts) {
+    const { name, qty } = parseLine(raw);
+    if (!name) continue;
+    let it = findItem(name) || newItems.find(x => x.norm === stripNorm(name));
+    if (!it) {
+      it = { id: uid(), household_id: S.hid, name, norm: stripNorm(name), category: guess(name).category, labels: [] };
+      newItems.push(it); S.items.set(it.id, it);
+    }
+    if (seen.has(it.id)) { skipped++; continue; }
+    seen.add(it.id);
+    const ex = [...S.entries.values()].find(e => e.list_id === S.listId && e.item_id === it.id);
+    if (ex) {
+      if (ex.status === 'needed') { skipped++; flash(ex.id); if (qty && qty !== ex.qty) revived.push([ex, { qty }]); continue; }
+      revived.push([ex, { status: 'needed', ...(qty ? { qty } : {}) }]);
+    } else {
+      const e = { id: uid(), list_id: S.listId, item_id: it.id, household_id: S.hid, status: 'needed', qty, note: null, updated_by: S.user.id, updated_at: new Date().toISOString(), _v: 1 };
+      newEntries.push(e); S.entries.set(e.id, e);
+    }
+  }
+  const n = newEntries.length + revived.filter(([, p]) => p.status).length;
+  render();
+  revived.forEach(([e, p]) => setEntry(e, p));
+  if (newItems.length) await run(sb.from('items').insert(newItems.map(({ id, household_id, name, norm, category, labels }) => ({ id, household_id, name, norm, category, labels }))));
+  if (newEntries.length) await run(sb.from('entries').insert(newEntries.map(({ id, list_id, item_id, household_id, status, qty }) => ({ id, list_id, item_id, household_id, status, qty }))));
+  if (!quiet) {
+    if (texts.length > 1) toast(skipped ? t().addedSkipped(n, skipped) : t().added(n));
+    else if (skipped && !n) toast(t().alreadyOn);
+  }
+  if (n) { buzz(); newEntries.forEach(e => flash(e.id)); }
+}
+
+// ---------- rendering ----------
+const app = $('#app');
+function render() {
+  if (!S.user) return renderLogin();
+  if (!S.hid) return renderOnboarding();
+  const list = S.lists.find(l => l.id === S.listId);
+  const entries = [...S.entries.values()].filter(e => e.list_id === S.listId && S.items.has(e.item_id));
+  const allLabels = [...new Set([...S.items.values()].flatMap(i => i.labels || []))].sort();
+  const passes = e => !S.filter.size || (S.items.get(e.item_id).labels || []).some(l => S.filter.has(l));
+  const vis = entries.filter(passes);
+  const needed = vis.filter(e => e.status === 'needed'), pending = vis.filter(e => e.status === 'pending'), done = vis.filter(e => e.status === 'done');
+  const byName = (a, b) => S.items.get(a.item_id).name.localeCompare(S.items.get(b.item_id).name, S.lang);
+  const groups = CATEGORIES.map(c => ({ c, es: needed.filter(e => (S.items.get(e.item_id).category || 'other') === c.id).sort(byName) })).filter(g => g.es.length);
+
+  const prevScroll = $('#scroller')?.scrollTop || 0;
+  const focused = document.activeElement?.id === 'addInput';
+  const draft = $('#addInput')?.value || '';
+  app.innerHTML = `
+    <header class="top">
+      <button class="list-pill" data-act="lists"><span class="em">${esc(list?.emoji || '🛒')}</span><span>${esc(list?.name || '')}</span><span class="chev">▾</span></button>
+      <div class="top-actions">
+        <span class="count-badge" title="">${needed.length}</span>
+        <button class="icon-btn" data-act="menu" aria-label="${t().menu}">☰</button>
+      </div>
+    </header>
+    ${allLabels.length ? `<nav class="filters">
+      <button class="pill ${S.filter.size ? '' : 'on'}" data-act="filter" data-v="">${t().all}</button>
+      ${allLabels.map(l => `<button class="pill ${S.filter.has(l) ? 'on' : ''}" data-act="filter" data-v="${esc(l)}">🏷️ ${esc(l)}</button>`).join('')}
+    </nav>` : ''}
+    <main id="scroller">
+      ${!entries.length ? `<div class="empty"><div class="big">🧺</div><h2>${t().emptyTitle}</h2><p>${t().emptySub}</p></div>` : ''}
+      ${groups.map(g => `<section class="cat" style="--hue:${hue(g.c.id)}">
+        <h3><span>${g.c.emoji}</span> ${esc(g.c[S.lang])} <small>${g.es.length}</small></h3>
+        <div class="grid">${g.es.map(tile).join('')}</div></section>`).join('')}
+      ${pending.length ? `<section class="cat pending"><h3>${t().pending} <small>${pending.length}</small></h3><div class="grid">${pending.sort(byName).map(tile).join('')}</div></section>` : ''}
+      ${done.length ? `<section class="cat donesec"><h3>${t().done} <small>${done.length}</small>
+          <span class="sp"></span><button class="mini" data-act="toggleDone">${S.showDone ? t().hideDone : t().showDone}</button>
+          <button class="mini warn" data-act="clearDone">${t().clearDone} 🧹</button></h3>
+        ${S.showDone ? `<div class="grid">${done.sort(byName).map(tile).join('')}</div>` : ''}</section>` : ''}
+      <div class="spacer"></div>
+    </main>
+    <div class="addbar">
+      <div id="suggest" class="suggest"></div>
+      <form id="addForm" autocomplete="off">
+        <textarea id="addInput" rows="1" placeholder="${esc(t().addPh)}" enterkeyhint="done"></textarea>
+        <button class="add-btn" aria-label="${t().add}">＋</button>
+      </form>
+    </div>`;
+  $('#scroller').scrollTop = prevScroll;
+  const inp = $('#addInput'); inp.value = draft; if (focused) inp.focus();
+  renderSuggest();
+}
+function hue(id) { return { produce: 120, bakery: 35, dairy: 205, meat: 0, deli: 25, pantry: 45, spices: 15, breakfast: 30, snacks: 320, drinks: 190, frozen: 195, cleaning: 260, hygiene: 280, baby: 340, pets: 85, home: 60, other: 220 }[id] ?? 220; }
+function tile(e) {
+  const it = S.items.get(e.item_id);
+  const who = e.status === 'done' && e.updated_by && e.updated_by !== S.user.id ? `<span class="who">${esc(memberName(e.updated_by).slice(0, 1))}</span>` : '';
+  return `<div class="tile ${e.status}" data-act="tick" data-id="${e.id}" role="button" tabindex="0">
+    <span class="em">${emojiFor(it)}</span>
+    <span class="nm">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}
+      ${e.note ? `<small class="note">${esc(e.note)}</small>` : ''}
+      ${(it.labels || []).length ? `<small class="lbls">${it.labels.map(l => `<i>${esc(l)}</i>`).join('')}</small>` : ''}</span>
+    ${who}
+    <button class="dots" data-act="edit" data-id="${e.id}" aria-label="edit">⋯</button>
+  </div>`;
+}
+function flash(id) { requestAnimationFrame(() => { const el = document.querySelector(`.tile[data-id="${id}"]`); if (el) { el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }); }
+
+function renderSuggest() {
+  const box = $('#suggest'); if (!box) return;
+  const q = stripNorm($('#addInput').value.split('\n').pop() || '');
+  if (!q) { box.innerHTML = ''; return; }
+  const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status === 'needed').map(e => e.item_id));
+  const hits = [...S.items.values()].filter(i => !onList.has(i.id) && i.norm.includes(q) && i.norm !== q)
+    .sort((a, b) => (a.norm.startsWith(q) ? 0 : 1) - (b.norm.startsWith(q) ? 0 : 1) || a.norm.length - b.norm.length).slice(0, 8);
+  box.innerHTML = hits.map(i => `<button class="sug" data-act="sug" data-id="${i.id}">${emojiFor(i)} ${esc(i.name)}</button>`).join('');
+}
+
+// ---------- login / onboarding ----------
+function renderLogin() {
+  app.innerHTML = `<div class="hero">
+    <div class="logo">🛒</div><h1>${t().appName}</h1><p class="sub">${t().tagline}</p>
+    <form id="loginForm" class="card">
+      <input id="email" type="email" required placeholder="${t().email}" autocomplete="email" dir="ltr">
+      <button class="primary">${t().sendLink}</button>
+      <div id="loginMsg" class="msg"></div>
+      <div id="otpBox" hidden><p class="muted">${t().orCode}</p>
+        <div class="row"><input id="otp" inputmode="numeric" maxlength="10" dir="ltr" placeholder="123456"><button type="button" class="primary" data-act="otp">${t().verify}</button></div></div>
+    </form>
+    <button class="ghost" data-act="lang">${t().language}</button></div>`;
+}
+function renderOnboarding() {
+  const code = localStorage.getItem('pendingJoin') || '';
+  app.innerHTML = `<div class="hero">
+    <div class="logo">🏡</div><h1>${t().welcome}</h1>
+    <div class="card">
+      <label>${t().yourName}</label><input id="dname" value="${esc(myName())}" placeholder="Roy / רועי">
+    </div>
+    ${code ? '' : `<div class="card"><label>${t().householdName}</label><input id="hname" placeholder="${t().householdPh}">
+      <button class="primary" data-act="createHH">${t().createHousehold}</button></div>`}
+    <div class="card"><label>${t().joinHousehold}</label>
+      <div class="row"><input id="jcode" value="${esc(code)}" placeholder="${t().inviteCode}" dir="ltr"><button class="primary" data-act="joinHH">${t().join}</button></div></div>
+    <button class="ghost" data-act="lang">${t().language}</button> <button class="ghost" data-act="signout">${t().signOut}</button></div>`;
+}
+
+// ---------- sheets ----------
+function sheet(html, { onClose } = {}) {
+  closeSheet();
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-wrap'; wrap.innerHTML = `<div class="sheet" role="dialog"><div class="grab"></div>${html}</div>`;
+  wrap.addEventListener('click', ev => { if (ev.target === wrap) closeSheet(); });
+  wrap._onClose = onClose;
+  document.body.appendChild(wrap);
+  requestAnimationFrame(() => wrap.classList.add('open'));
+  return wrap.firstChild;
+}
+function closeSheet() {
+  const w = $('.sheet-wrap'); if (!w) return;
+  w._onClose?.(); w.classList.remove('open'); w.classList.add('closing'); setTimeout(() => w.remove(), 220);
+}
+
+function itemSheet(itemId, entryId) {
+  const it = S.items.get(itemId); const e = entryId ? S.entries.get(entryId) : null;
+  const allLabels = [...new Set([...S.items.values()].flatMap(i => i.labels || []))].filter(l => !(it.labels || []).includes(l)).sort();
+  const el = sheet(`
+    <div class="sheet-head"><span class="em big">${emojiFor(it)}</span><input id="iname" class="title-input" value="${esc(it.name)}"></div>
+    ${e ? `<div class="seg">${['needed', 'pending', 'done'].map(s => `<button class="${e.status === s ? 'on' : ''}" data-act="status" data-v="${s}">${{ needed: '🛒 ' + t().sNeeded, pending: '🚚 ' + t().sPending, done: '✅ ' + t().sDone }[s]}</button>`).join('')}</div>
+    <div class="row2"><label>${t().qty}<input id="iqty" value="${esc(e.qty || '')}" inputmode="decimal"></label>
+      <label class="grow">${t().note}<input id="inote" value="${esc(e.note || '')}" placeholder="${t().notePh}"></label></div>` : ''}
+    <label>${t().labels}</label>
+    <div class="chips" id="ilabels">${(it.labels || []).map(l => `<button class="chip on" data-act="unlabel" data-v="${esc(l)}">🏷️ ${esc(l)} ✕</button>`).join('')}
+      ${allLabels.map(l => `<button class="chip" data-act="label" data-v="${esc(l)}">+ ${esc(l)}</button>`).join('')}</div>
+    <form id="labelForm" class="row"><input id="newLabel" placeholder="${t().labelPh}"><button class="primary sm">＋</button></form>
+    <label>${t().category}</label>
+    <div class="cats">${CATEGORIES.map(c => `<button class="catbtn ${it.category === c.id ? 'on' : ''}" data-act="cat" data-v="${c.id}"><span>${c.emoji}</span>${esc(c[S.lang])}</button>`).join('')}</div>
+    <div class="sheet-foot">
+      ${e ? `<button class="danger" data-act="removeEntry">🗑️ ${t().removeFromList}</button>` : `<button class="primary" data-act="addKnown">＋ ${t().addToList}</button>`}
+      <button class="primary" data-act="closeSheet">${t().close}</button>
+    </div>`, {
+    onClose: () => {
+      const nm = $('#iname', el)?.value.trim();
+      if (nm && nm !== it.name) { it.name = nm; it.norm = stripNorm(nm); run(sb.from('items').update({ name: nm, norm: it.norm }).eq('id', it.id)); }
+      if (e) {
+        const q = $('#iqty', el).value.trim() || null, n = $('#inote', el).value.trim() || null;
+        if (q !== (e.qty || null) || n !== (e.note || null)) setEntry(e, { qty: q, note: n });
+      }
+      render();
+    },
+  });
+  el.dataset.item = itemId; el.dataset.entry = entryId || '';
+  $('#labelForm', el).addEventListener('submit', ev => { ev.preventDefault(); const v = $('#newLabel', el).value.trim(); if (v) setLabels(it, [...new Set([...(it.labels || []), v])], entryId); });
+}
+function setLabels(it, labels, entryId) {
+  it.labels = labels; run(sb.from('items').update({ labels }).eq('id', it.id));
+  const w = $('.sheet-wrap'); w._onClose = null; // avoid double-save; re-open fresh
+  savePending(); itemSheetSwap(it.id, entryId);
+}
+function savePending() {
+  const el = $('.sheet'); if (!el?.dataset.entry) return;
+  const e = S.entries.get(el.dataset.entry); if (!e) return;
+  const q = $('#iqty', el).value.trim() || null, n = $('#inote', el).value.trim() || null;
+  if (q !== (e.qty || null) || n !== (e.note || null)) setEntry(e, { qty: q, note: n });
+}
+function itemSheetSwap(itemId, entryId) { $('.sheet-wrap')?.remove(); itemSheet(itemId, entryId); $('.sheet-wrap').classList.add('open', 'instant'); }
+
+function listsSheet() {
+  const count = id => [...S.entries.values()].filter(e => e.list_id === id && e.status === 'needed').length;
+  sheet(`<h2>${t().lists}</h2>
+    <div class="lists">${S.lists.map(l => `<div class="lrow ${l.id === S.listId ? 'on' : ''}">
+      <button class="lmain" data-act="pickList" data-id="${l.id}"><span class="em">${esc(l.emoji)}</span><span class="grow">${esc(l.name)}</span><span class="cnt">${count(l.id)}</span></button>
+      <button class="star ${l.is_default ? 'on' : ''}" data-act="defList" data-id="${l.id}" title="${l.is_default ? t().isDefault : t().makeDefault}">${l.is_default ? '⭐' : '☆'}</button>
+      <button class="mini" data-act="renameList" data-id="${l.id}">✏️</button>
+      ${S.lists.length > 1 ? `<button class="mini warn" data-act="delList" data-id="${l.id}">🗑️</button>` : ''}
+    </div>`).join('')}</div>
+    <form id="newListForm" class="row"><select id="nlEmoji">${['🛒', '🏪', '🥬', '💊', '🎉', '🏕️', '🏠', '📦', '🎁', '🍷'].map(x => `<option>${x}</option>`).join('')}</select>
+      <input id="nlName" placeholder="${t().newList}"><button class="primary sm">＋</button></form>
+    <p class="muted center">⭐ = ${t().isDefault}</p>`);
+  $('#newListForm').addEventListener('submit', async ev => {
+    ev.preventDefault(); const name = $('#nlName').value.trim(); if (!name) return;
+    const l = { id: uid(), household_id: S.hid, name, emoji: $('#nlEmoji').value, is_default: false, created_at: new Date().toISOString() };
+    S.lists.push(l); S.listId = l.id; closeSheet(); render();
+    await run(sb.from('lists').insert({ id: l.id, household_id: l.household_id, name: l.name, emoji: l.emoji }));
+  });
+}
+
+function menuSheet() {
+  const hh = S.households.find(h => h.id === S.hid);
+  sheet(`<h2>🏡 ${esc(hh?.name)}</h2>
+    <div class="members">${S.members.map(m => `<span class="avatar" title="${esc(m.display_name)}">${esc((m.display_name || '?').slice(0, 1))}</span><span class="mname">${esc(m.display_name || '?')}</span>`).join('')}</div>
+    <div class="menu">
+      <button data-act="invite">💌 ${t().invite}</button>
+      <button data-act="export">📋 ${t().export}</button>
+      <button data-act="known">📚 ${t().known}</button>
+      <button data-act="lang">🌐 ${t().language}</button>
+      ${S.households.length > 1 ? S.households.filter(h => h.id !== S.hid).map(h => `<button data-act="switchHH" data-id="${h.id}">🔁 ${esc(h.name)}</button>`).join('') : ''}
+      <button data-act="newHH">➕ ${t().newHousehold}</button>
+      <button data-act="signout" class="muted">🚪 ${t().signOut}</button>
+    </div>`);
+}
+
+function exportText() {
+  const list = S.lists.find(l => l.id === S.listId);
+  const es = [...S.entries.values()].filter(e => e.list_id === S.listId && S.items.has(e.item_id));
+  const line = e => { const it = S.items.get(e.item_id); return `• ${it.name}${e.qty ? ` ×${e.qty}` : ''}${e.note ? ` (${e.note})` : ''}`; };
+  let out = `${list.emoji} ${list.name}\n`;
+  for (const c of CATEGORIES) {
+    const g = es.filter(e => e.status === 'needed' && S.items.get(e.item_id).category === c.id);
+    if (g.length) out += `\n${c.emoji} ${c[S.lang]}\n${g.map(line).join('\n')}\n`;
+  }
+  const p = es.filter(e => e.status === 'pending');
+  if (p.length) out += `\n${t().pending}\n${p.map(line).join('\n')}\n`;
+  return out.trim();
+}
+function exportSheet() {
+  const txt = exportText();
+  sheet(`<h2>📋 ${t().export}</h2><textarea class="export" readonly>${esc(txt)}</textarea>
+    <div class="sheet-foot"><button class="primary" data-act="copyExport">${t().exportCopy}</button>${navigator.share ? `<button class="primary" data-act="shareExport">${t().exportShare}</button>` : ''}</div>`);
+}
+
+function knownSheet(q = '') {
+  const el = sheet(`<h2>📚 ${t().known}</h2><input id="kq" placeholder="${t().search}" value="${esc(q)}"><div id="klist" class="klist"></div>`);
+  const draw = () => {
+    const n = stripNorm($('#kq', el).value);
+    const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status !== 'done').map(e => e.item_id));
+    const its = [...S.items.values()].filter(i => !n || i.norm.includes(n)).sort((a, b) => (CATEGORIES.findIndex(c => c.id === a.category) - CATEGORIES.findIndex(c => c.id === b.category)) || a.name.localeCompare(b.name, S.lang));
+    $('#klist', el).innerHTML = its.length ? its.map(i => `<button class="krow" data-act="knownItem" data-id="${i.id}"><span class="em">${emojiFor(i)}</span><span class="grow">${esc(i.name)} ${(i.labels || []).map(l => `<i class="tag">${esc(l)}</i>`).join('')}</span>${onList.has(i.id) ? `<small class="muted">${t().inList}</small>` : ''}</button>`).join('') : `<p class="muted center">${t().knownEmpty}</p>`;
+  };
+  $('#kq', el).addEventListener('input', draw); draw();
+}
+
+// ---------- toast ----------
+let toastTimer;
+function toast(msg, action) {
+  let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+  el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action.label)}</button>` : ''}`;
+  if (action) el.querySelector('button').onclick = () => { action.fn(); el.classList.remove('show'); };
+  el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), action ? 5000 : 2600);
+}
+
+// ---------- events ----------
+let pressTimer, pressed = false;
+app.addEventListener('pointerdown', ev => {
+  const tl = ev.target.closest('.tile'); if (!tl || ev.target.closest('.dots')) return;
+  pressed = false; clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => { pressed = true; buzz(25); const e = S.entries.get(tl.dataset.id); if (e) itemSheet(e.item_id, e.id); }, 480);
+});
+['pointerup', 'pointercancel', 'pointerleave', 'scroll'].forEach(n => app.addEventListener(n, () => clearTimeout(pressTimer), true));
+app.addEventListener('contextmenu', ev => { if (ev.target.closest('.tile')) ev.preventDefault(); });
+
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('[data-act]'); if (!b) return;
+  const act = b.dataset.act, id = b.dataset.id, v = b.dataset.v;
+  const sh = b.closest('.sheet');
+  switch (act) {
+    case 'tick': {
+      if (pressed) { pressed = false; return; }
+      const e = S.entries.get(id); if (!e) return;
+      const next = e.status === 'done' ? 'needed' : 'done';
+      buzz(next === 'done' ? 15 : 8);
+      b.classList.add(next === 'done' ? 'ticking' : 'unticking');
+      setTimeout(() => setEntry(e, { status: next }), next === 'done' ? 260 : 120);
+      break;
+    }
+    case 'edit': { ev.stopPropagation(); const e = S.entries.get(id); itemSheet(e.item_id, e.id); break; }
+    case 'filter': if (!v) S.filter.clear(); else S.filter.has(v) ? S.filter.delete(v) : S.filter.add(v); render(); break;
+    case 'toggleDone': S.showDone = !S.showDone; localStorage.setItem('showDone', S.showDone ? '1' : '0'); render(); break;
+    case 'clearDone': {
+      const done = [...S.entries.values()].filter(e => e.list_id === S.listId && e.status === 'done');
+      done.forEach(e => S.entries.delete(e.id)); render(); buzz(20);
+      const ids = done.map(e => e.id);
+      const del = setTimeout(() => run(sb.from('entries').delete().in('id', ids)), 5000);
+      toast(t().cleared(done.length), { label: t().undo, fn: () => { clearTimeout(del); done.forEach(e => S.entries.set(e.id, e)); render(); } });
+      break;
+    }
+    case 'sug': { const it = S.items.get(id); $('#addInput').value = ''; await addTexts([it.name]); $('#addInput').focus(); break; }
+    case 'lists': listsSheet(); break;
+    case 'menu': menuSheet(); break;
+    case 'pickList': S.listId = id; S.filter.clear(); closeSheet(); render(); break;
+    case 'defList': { const l = S.lists.find(x => x.id === id); S.lists.forEach(x => x.is_default = x.id === id); listsSheet(); $('.sheet-wrap').classList.add('instant'); await run(sb.from('lists').update({ is_default: true }).eq('id', l.id)); break; }
+    case 'renameList': {
+      const row = b.closest('.lrow'); const l = S.lists.find(x => x.id === id);
+      row.innerHTML = `<form class="row grow" data-rename="${id}"><input value="${esc(l.name)}"><button class="primary sm">✓</button></form>`;
+      const f = row.querySelector('form'); f.querySelector('input').focus();
+      f.addEventListener('submit', async e2 => { e2.preventDefault(); const nm = f.querySelector('input').value.trim(); if (nm) { l.name = nm; listsSheet(); $('.sheet-wrap').classList.add('instant'); render(); await run(sb.from('lists').update({ name: nm }).eq('id', id)); } });
+      break;
+    }
+    case 'delList': {
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().sure; setTimeout(() => b.classList.remove('armed'), 3000); return; }
+      const l = S.lists.find(x => x.id === id);
+      S.lists = S.lists.filter(x => x.id !== id); [...S.entries.values()].forEach(e => { if (e.list_id === id) S.entries.delete(e.id); });
+      if (l.is_default && S.lists[0]) { S.lists[0].is_default = true; run(sb.from('lists').update({ is_default: true }).eq('id', S.lists[0].id)); }
+      if (S.listId === id) S.listId = (S.lists.find(x => x.is_default) || S.lists[0]).id;
+      listsSheet(); $('.sheet-wrap').classList.add('instant'); render();
+      await run(sb.from('lists').delete().eq('id', id));
+      break;
+    }
+    case 'status': { const e = S.entries.get(sh.dataset.entry); savePending(); $('.sheet-wrap')._onClose = null; setEntry(e, { status: v }); itemSheetSwap(e.item_id, e.id); break; }
+    case 'cat': { const it = S.items.get(sh.dataset.item); it.category = v; savePending(); run(sb.from('items').update({ category: v }).eq('id', it.id)); $('.sheet-wrap')._onClose = null; itemSheetSwap(it.id, sh.dataset.entry); render(); break; }
+    case 'label': { const it = S.items.get(sh.dataset.item); setLabels(it, [...new Set([...(it.labels || []), v])], sh.dataset.entry); render(); break; }
+    case 'unlabel': { const it = S.items.get(sh.dataset.item); setLabels(it, (it.labels || []).filter(x => x !== v), sh.dataset.entry); render(); break; }
+    case 'removeEntry': {
+      const e = S.entries.get(sh.dataset.entry); $('.sheet-wrap')._onClose = null; closeSheet();
+      S.entries.delete(e.id); render();
+      const del = setTimeout(() => run(sb.from('entries').delete().eq('id', e.id)), 4000);
+      toast(t().removed, { label: t().undo, fn: () => { clearTimeout(del); S.entries.set(e.id, e); render(); } });
+      break;
+    }
+    case 'addKnown': { const it = S.items.get(sh.dataset.item); closeSheet(); await addTexts([it.name]); break; }
+    case 'closeSheet': closeSheet(); break;
+    case 'knownItem': {
+      const e = [...S.entries.values()].find(x => x.list_id === S.listId && x.item_id === id);
+      itemSheet(id, e?.id);
+      break;
+    }
+    case 'known': knownSheet(); break;
+    case 'export': exportSheet(); break;
+    case 'copyExport': await navigator.clipboard.writeText(exportText()); toast(t().copied); break;
+    case 'shareExport': try { await navigator.share({ text: exportText() }); } catch {} break;
+    case 'invite': {
+      const hh = S.households.find(h => h.id === S.hid);
+      const url = `${location.origin}${location.pathname}?join=${hh.invite_code}`;
+      const text = t().inviteText(hh.name, url);
+      if (navigator.share) { try { await navigator.share({ text }); } catch {} }
+      else { await navigator.clipboard.writeText(text); toast(t().copied); }
+      break;
+    }
+    case 'lang': S.lang = S.lang === 'he' ? 'en' : 'he'; localStorage.setItem('lang', S.lang); applyLang(); closeSheet(); render(); break;
+    case 'signout': closeSheet(); await sb.auth.signOut(); localStorage.removeItem('hid'); location.reload(); break;
+    case 'switchHH': closeSheet(); await loadHousehold(id); render(); break;
+    case 'newHH': closeSheet(); S.hid = null; S._creatingExtra = true; render(); break;
+    case 'createHH': {
+      const dn = $('#dname').value.trim(), hn = $('#hname').value.trim(); if (!dn || !hn) return shake(b);
+      localStorage.setItem('displayName', dn); b.disabled = true;
+      try { const hid = await run(sb.rpc('create_household', { p_name: hn, p_display_name: dn, p_list_name: t().defaultList })); await loadHouseholds(); await loadHousehold(hid); render(); } catch { b.disabled = false; }
+      break;
+    }
+    case 'joinHH': {
+      const dn = $('#dname').value.trim(), code = $('#jcode').value.trim(); if (!dn || !code) return shake(b);
+      localStorage.setItem('displayName', dn); b.disabled = true;
+      try { const hid = await run(sb.rpc('join_household', { p_code: code, p_display_name: dn })); localStorage.removeItem('pendingJoin'); await loadHouseholds(); await loadHousehold(hid); render(); } catch { b.disabled = false; }
+      break;
+    }
+    case 'otp': {
+      const email = $('#email').value.trim(), token = $('#otp').value.trim();
+      const { error } = await sb.auth.verifyOtp({ email, token, type: 'email' });
+      if (error) { $('#loginMsg').textContent = error.message; shake(b); }
+      break;
+    }
+  }
+});
+function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+
+document.addEventListener('submit', async ev => {
+  if (ev.target.id === 'addForm') { ev.preventDefault(); submitAdd(); }
+  if (ev.target.id === 'loginForm') {
+    ev.preventDefault();
+    const email = $('#email').value.trim(); const btn = ev.target.querySelector('button.primary'); btn.disabled = true;
+    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+    btn.disabled = false;
+    $('#loginMsg').textContent = error ? error.message : t().linkSent;
+    if (!error) $('#otpBox').hidden = false;
+  }
+});
+function submitAdd() {
+  const inp = $('#addInput'); const txt = inp.value; if (!txt.trim()) return;
+  inp.value = ''; inp.style.height = ''; renderSuggest();
+  addTexts(splitPasted(txt));
+}
+document.addEventListener('keydown', ev => {
+  if (ev.target.id === 'addInput' && ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submitAdd(); }
+  if (ev.key === 'Escape') closeSheet();
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.classList?.contains('tile')) { ev.preventDefault(); ev.target.click(); }
+});
+document.addEventListener('input', ev => {
+  if (ev.target.id === 'addInput') { const el = ev.target; el.style.height = ''; el.style.height = Math.min(el.scrollHeight, 140) + 'px'; renderSuggest(); }
+});
+document.addEventListener('paste', ev => {
+  if (ev.target.id !== 'addInput') return;
+  const txt = ev.clipboardData?.getData('text') || '';
+  const parts = splitPasted(txt);
+  if (parts.length > 1 && !ev.target.value.trim()) { ev.preventDefault(); addTexts(parts); }
+});
+
+// ---------- boot ----------
+async function afterAuth() {
+  try {
+    await loadHouseholds();
+    const code = localStorage.getItem('pendingJoin');
+    if (code && myName()) {
+      try { const hid = await run(sb.rpc('join_household', { p_code: code, p_display_name: myName() })); localStorage.removeItem('pendingJoin'); await loadHouseholds(); await loadHousehold(hid); return render(); } catch {}
+    }
+    if (code && !myName()) { S.hid = null; return render(); }
+    const saved = localStorage.getItem('hid');
+    const hid = S.households.find(h => h.id === saved)?.id || S.households[0]?.id;
+    if (hid) await loadHousehold(hid); else S.hid = null;
+  } catch (e) { console.error(e); toast(t().error); }
+  render();
+}
+let booted = false;
+sb.auth.onAuthStateChange((event, session) => {
+  const u = session?.user || null;
+  if (u && (!S.user || S.user.id !== u.id)) { S.user = u; afterAuth(); }
+  else if (!u && event !== 'INITIAL_SESSION' || (!u && !booted)) { S.user = null; render(); }
+  booted = true;
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
