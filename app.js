@@ -271,6 +271,13 @@ function render() {
       <button class="pill ${S.filter.size ? '' : 'on'}" data-act="filter" data-v="">${t().all}</button>
       ${allLabels.map(l => `<button class="pill ${S.filter.has(l) ? 'on' : ''}" data-act="filter" data-v="${esc(l)}">🏷️ ${esc(l)}</button>`).join('')}
     </nav>` : ''}
+    <div class="addbar">
+      <form id="addForm" autocomplete="off">
+        <textarea id="addInput" rows="1" placeholder="${esc(t().addPh)}" enterkeyhint="done"></textarea>
+        <button class="add-btn" aria-label="${t().add}">＋</button>
+      </form>
+      <div id="suggest" class="suggest"></div>
+    </div>
     <main id="scroller">
       ${!entries.length ? `<div class="empty"><div class="big">🧺</div><h2>${t().emptyTitle}</h2><p>${t().emptySub}</p></div>` : ''}
       ${groups.map(g => `<section class="cat" style="--hue:${hue(g.c.id)}">
@@ -282,14 +289,7 @@ function render() {
           <button class="mini warn" data-act="clearDone">${t().clearDone} 🧹</button></h3>
         ${S.showDone ? `<div class="rows">${done.sort(byName).map(tile).join('')}</div>` : ''}</section>` : ''}
       <div class="spacer"></div>
-    </main>
-    <div class="addbar">
-      <div id="suggest" class="suggest"></div>
-      <form id="addForm" autocomplete="off">
-        <textarea id="addInput" rows="1" placeholder="${esc(t().addPh)}" enterkeyhint="done"></textarea>
-        <button class="add-btn" aria-label="${t().add}">＋</button>
-      </form>
-    </div>`;
+    </main>`;
   $('#scroller').scrollTop = prevScroll;
   const inp = $('#addInput'); inp.value = draft; if (focused) inp.focus();
   renderSuggest();
