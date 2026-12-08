@@ -216,6 +216,8 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 .tile.swiping::before { content: '🧽 ' attr(data-erase); position: absolute; top: 50%; transform: translateY(-50%);
   color: var(--red); font-weight: 600; opacity: var(--p, 0); pointer-events: none; right: 16px; left: auto; }
 .tile.swiping.from-left::before { left: 16px; right: auto; }
+.tile.swiping:not(.from-left)::before { content: attr(data-pend); color: #5b54a8; }
+.tile.swiping:not(.from-left) { background: rgba(91,84,168,calc(var(--p, 0) * .12)); }
 .tile.swiping.erase-ready::before { font-size: 1.15rem; }
 .tile.erasing > * { transition: translate .18s ease-in, opacity .18s; opacity: 0; }
 .tile.erasing { transition: background .18s; }
@@ -225,3 +227,21 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 .tickbtn .box { top: calc(50% - 11px); }
 .tickbtn:active .box { background: var(--hl); }
 .suggest:empty { display: none; }
+
+/* hand-drawn clear-all button, matches the circled counter */
+.icon-btn[data-act=clearAll] { color: var(--red); padding: 2px; transform: rotate(4deg); }
+.icon-btn[data-act=clearAll] .drawn { width: 36px; height: 36px; display: block; }
+.icon-btn.armed .drawn { display: none; }
+
+/* guided tour */
+#tour { position: fixed; inset: 0; z-index: 80; }
+#tour .spot { position: fixed; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(40,30,10,.55); outline: 3px dashed var(--red); outline-offset: 2px; transition: all .25s ease; pointer-events: none; }
+#tour .tcard { position: fixed; left: 50%; transform: translateX(-50%) rotate(-1deg); width: min(92vw, 380px); background: var(--hl); color: var(--ink);
+  padding: 14px 16px 10px; box-shadow: 3px 8px 20px rgba(0,0,0,.3); transition: top .25s ease; }
+#tour .tcard.center { top: 50% !important; transform: translate(-50%, -50%) rotate(-1deg); }
+#tour .ttext { margin: 0 0 10px; font-size: 1.05rem; line-height: 1.45; }
+#tour .ttext b { font-weight: 700; }
+#tour .tbtns { display: flex; align-items: center; gap: 6px; }
+#tour .tdots { flex: 1; text-align: center; color: var(--pencil); font-size: .85rem; }
+.icon-btn.armed[data-act=clearAll] { color: #fff; transform: none; padding: 0 12px; }
+#tour.nospot { background: rgba(40,30,10,.55); }

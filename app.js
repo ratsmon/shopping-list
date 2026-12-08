@@ -263,7 +263,7 @@ function render() {
       <div class="top-actions">
         ${S.offline ? `<span class="offline" title="${t().offline}">📡</span>` : ''}
         <span class="count-badge" title="">${needed.length}</span>
-        ${entries.length ? `<button class="icon-btn" data-act="clearAll" aria-label="${t().clearAll}" title="${t().clearAll}">🧹</button>` : ''}
+        ${entries.length ? `<button class="icon-btn" data-act="clearAll" aria-label="${t().clearAll}" title="${t().clearAll}"><svg class="drawn" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3.5c8.8-.4 16.2 6.3 16.5 15.6.3 9.6-6.9 17.3-16.7 17.4C10.6 36.6 3.4 29.7 3.6 20.4 3.8 11 10.9 3.9 20 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M12.6 13.4l15.1-.3M17.4 12.9l.6-2.7 4.3-.1.8 2.6M14.2 14.3l1.6 14.4c.1.9.8 1.5 1.7 1.5l5.7-.1c.9 0 1.6-.7 1.7-1.6l1.2-14.3M18.4 17.6l.4 9M22.3 17.4l-.3 9.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : ''}
         <button class="icon-btn" data-act="menu" aria-label="${t().menu}">☰</button>
       </div>
     </header>
@@ -298,7 +298,7 @@ function hue(id) { return { produce: 120, bakery: 35, dairy: 205, meat: 0, deli:
 function tile(e) {
   const it = S.items.get(e.item_id);
   const who = e.status === 'done' && e.updated_by && e.updated_by !== S.user.id ? `<span class="who">${esc(memberName(e.updated_by).slice(0, 1))}</span>` : '';
-  return `<div class="tile ${e.status}" data-erase="${esc(t().erase)}" data-act="edit" data-id="${e.id}">
+  return `<div class="tile ${e.status}" data-erase="${esc(t().erase)}" data-pend="${esc(e.status === 'pending' ? t().unpend : t().pend)}" data-act="edit" data-id="${e.id}">
     <button class="tickbtn" data-act="tick" data-id="${e.id}" aria-label="✓"><span class="box"></span></button>
     <span class="nm">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}
       ${e.note ? `<small class="note">${esc(e.note)}</small>` : ''}
@@ -429,6 +429,7 @@ function menuSheet() {
       <button data-act="invite">💌 ${t().invite}</button>
       <button data-act="export">📋 ${t().export}</button>
       <button data-act="known">📚 ${t().known}</button>
+      <button data-act="tour">🧭 ${t().tour}</button>
       <button data-act="lang">🌐 ${t().language}</button>
       ${S.households.length > 1 ? S.households.filter(h => h.id !== S.hid).map(h => `<button data-act="switchHH" data-id="${h.id}">🔁 ${esc(h.name)}</button>`).join('') : ''}
       <button data-act="newHH">➕ ${t().newHousehold}</button>
@@ -509,9 +510,18 @@ function endSwipe(ev) {
   const w = sw.tl.offsetWidth;
   if (ev.type === 'pointerup' && Math.abs(sw.dx) >= w * 0.35) {
     buzz(18);
-    sw.tl.classList.add('erasing'); sw.tl.style.setProperty('--dx', (sw.dx > 0 ? w : -w) + 'px');
     const e = S.entries.get(sw.tl.dataset.id);
-    setTimeout(() => e && removeWithUndo(e), 180);
+    if (sw.dx > 0) { // swipe right: erase
+      sw.tl.classList.add('erasing'); sw.tl.style.setProperty('--dx', w + 'px');
+      setTimeout(() => e && removeWithUndo(e), 180);
+    } else if (e) { // swipe left: on the way / back to the list
+      const prev = e.status, next = prev === 'pending' ? 'needed' : 'pending';
+      sw.tl.classList.add('erasing'); sw.tl.style.setProperty('--dx', -w + 'px');
+      setTimeout(() => {
+        setEntry(e, { status: next });
+        toast(next === 'pending' ? t().markedPending : t().backToList, { label: t().undo, fn: () => setEntry(e, { status: prev }) });
+      }, 180);
+    }
   } else {
     sw.tl.classList.remove('swiping', 'erase-ready'); sw.tl.style.setProperty('--dx', '0px'); sw.tl.style.setProperty('--p', 0);
   }
@@ -545,7 +555,7 @@ document.addEventListener('click', async ev => {
     case 'toggleDone': S.showDone = !S.showDone; localStorage.setItem('showDone', S.showDone ? '1' : '0'); render(); break;
     case 'clearDone': clearEntries(e => e.status === 'done'); break;
     case 'clearAll': {
-      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().clearAllQ; buzz(10); setTimeout(() => { if (b.isConnected) { b.classList.remove('armed'); b.textContent = '🧹'; } }, 3000); return; }
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().clearAllQ; buzz(10); setTimeout(() => { if (b.isConnected) render(); }, 3000); return; }
       clearEntries(() => true); break;
     }
     case 'sug': { const it = S.items.get(id); $('#addInput').value = ''; await addTexts([it.name]); $('#addInput').focus(); break; }
@@ -594,6 +604,7 @@ document.addEventListener('click', async ev => {
       break;
     }
     case 'known': knownSheet(); break;
+    case 'tour': startTour(); break;
     case 'export': exportSheet(); break;
     case 'copyExport': await navigator.clipboard.writeText(exportText()); toast(t().copied); break;
     case 'shareExport': try { await navigator.share({ text: exportText() }); } catch {} break;
@@ -612,13 +623,13 @@ document.addEventListener('click', async ev => {
     case 'createHH': {
       const dn = $('#dname').value.trim(), hn = $('#hname').value.trim(); if (!dn || !hn) return shake(b);
       localStorage.setItem('displayName', dn); b.disabled = true;
-      try { const hid = await run(sb.rpc('create_household', { p_name: hn, p_display_name: dn, p_list_name: t().defaultList })); await loadHouseholds(); await loadHousehold(hid); render(); } catch { b.disabled = false; }
+      try { const hid = await run(sb.rpc('create_household', { p_name: hn, p_display_name: dn, p_list_name: t().defaultList })); await loadHouseholds(); await loadHousehold(hid); render(); maybeAutoTour(); } catch { b.disabled = false; }
       break;
     }
     case 'joinHH': {
       const dn = $('#dname').value.trim(), code = $('#jcode').value.trim(); if (!dn || !code) return shake(b);
       localStorage.setItem('displayName', dn); b.disabled = true;
-      try { const hid = await run(sb.rpc('join_household', { p_code: code, p_display_name: dn })); localStorage.removeItem('pendingJoin'); await loadHouseholds(); await loadHousehold(hid); render(); } catch { b.disabled = false; }
+      try { const hid = await run(sb.rpc('join_household', { p_code: code, p_display_name: dn })); localStorage.removeItem('pendingJoin'); await loadHouseholds(); await loadHousehold(hid); render(); maybeAutoTour(); } catch { b.disabled = false; }
       break;
     }
     case 'google': {
@@ -660,6 +671,61 @@ document.addEventListener('paste', ev => {
   if (parts.length > 1 && !ev.target.value.trim()) { ev.preventDefault(); addTexts(parts); }
 });
 
+
+// ---------- guided tour ----------
+const TOUR = [
+  { sel: null, k: 'tWelcome' },
+  { sel: '#addInput', k: 'tAdd' },
+  { sel: '.tile .tickbtn', k: 'tTick' },
+  { sel: '.tile', k: 'tSwipe' },
+  { sel: '.list-pill', k: 'tLists' },
+  { sel: '.filters', k: 'tFilters', optional: true },
+  { sel: '[data-act=clearAll]', k: 'tClear', optional: true },
+  { sel: '[data-act=menu]', k: 'tMenu' },
+];
+const tourKey = () => 'tourDone-' + (S.user?.id || '');
+function startTour() {
+  closeSheet();
+  const steps = TOUR.filter(st => !st.optional || document.querySelector(st.sel));
+  let i = 0;
+  const wrap = document.createElement('div'); wrap.id = 'tour';
+  wrap.innerHTML = `<div class="spot"></div><div class="tcard" role="dialog"><p class="ttext"></p>
+    <div class="tbtns"><button class="ghost" data-t="skip">${t().tSkip}</button><span class="tdots"></span>
+    <button class="ghost" data-t="back">${t().tBack}</button><button class="primary sm" data-t="next"></button></div></div>`;
+  document.body.appendChild(wrap);
+  const spot = wrap.querySelector('.spot'), card = wrap.querySelector('.tcard');
+  const done = () => { localStorage.setItem(tourKey(), '1'); wrap.remove(); window.removeEventListener('resize', show); };
+  function show() {
+    const st = steps[i]; const el = st.sel && document.querySelector(st.sel);
+    wrap.querySelector('.ttext').innerHTML = t()[st.k];
+    wrap.querySelector('[data-t=next]').textContent = i === steps.length - 1 ? t().tDone : t().tNext;
+    wrap.querySelector('[data-t=back]').style.visibility = i ? 'visible' : 'hidden';
+    wrap.querySelector('.tdots').textContent = `${i + 1}/${steps.length}`;
+    if (el) {
+      el.scrollIntoView({ block: 'nearest' });
+      const r = el.getBoundingClientRect(), pad = 6;
+      Object.assign(spot.style, { display: 'block', left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + pad * 2 + 'px', height: r.height + pad * 2 + 'px' });
+      const below = r.bottom + 14, cardH = card.offsetHeight || 160;
+      card.style.top = (below + cardH < innerHeight ? below : Math.max(12, r.top - cardH - 14)) + 'px';
+      card.classList.remove('center'); wrap.classList.remove('nospot');
+    } else {
+      spot.style.display = 'none'; card.style.top = ''; card.classList.add('center'); wrap.classList.add('nospot');
+    }
+  }
+  wrap.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-t]'); if (!b) return;
+    if (b.dataset.t === 'skip') return done();
+    if (b.dataset.t === 'back') { i = Math.max(0, i - 1); return show(); }
+    if (i === steps.length - 1) return done();
+    i++; show();
+  });
+  window.addEventListener('resize', show);
+  requestAnimationFrame(show);
+}
+function maybeAutoTour() {
+  if (S.user && S.hid && !localStorage.getItem(tourKey()) && !document.getElementById('tour')) setTimeout(() => { if (!document.getElementById('tour') && !$('.sheet-wrap')) startTour(); }, 700);
+}
+
 // ---------- boot ----------
 async function afterAuth() {
   try {
@@ -674,6 +740,7 @@ async function afterAuth() {
     if (hid) await loadHousehold(hid); else S.hid = null;
   } catch (e) { console.error(e); toast(t().error); }
   render();
+  maybeAutoTour();
 }
 let booted = false;
 sb.auth.onAuthStateChange((event, session) => {
