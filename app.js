@@ -828,6 +828,8 @@ function moveInOrder(moved, visible) {
 function sortable(handle, ev, { block, siblings, scroller, done }) {
   ev.preventDefault();
   const el = handle.closest(block), parent = el.parentElement;
+  const ids = () => [...parent.querySelectorAll(siblings)].map(x => x.dataset.cat);
+  const start = ids().join();
   S.dragging = true; el.classList.add('dragging'); buzz(15);
   let lastY = ev.clientY, raf = 0;
   const step = () => {
@@ -844,7 +846,9 @@ function sortable(handle, ev, { block, siblings, scroller, done }) {
     cancelAnimationFrame(raf); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
     el.classList.remove('dragging'); S.dragging = false;
     if (S._missed) { S._missed = false; render(); }
-    done([...parent.querySelectorAll(siblings)].map(x => x.dataset.cat), el.dataset.cat);
+    const end = ids();
+    if (end.join() === start) return; // dropped where it started: nothing to save
+    done(end, el.dataset.cat);
   };
   // listen on window: moving the block through the DOM drops any pointer capture
   window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
@@ -854,7 +858,7 @@ app.addEventListener('pointerdown', ev => {
   sortable(g, ev, { block: '.cat', siblings: '.cat[data-cat]', scroller: '#scroller', done: (vis, moved) => {
     const before = catOrder().map(c => c.id);
     const after = moveInOrder(moved, vis);
-    if (after.join() !== before.join()) { setCatOrder(after); toast(t().orderSaved); } else render();
+    if (after.join() !== before.join()) { setCatOrder(after); toast(t().orderSaved); }
   } });
 });
 function orderSheet(opts) {
