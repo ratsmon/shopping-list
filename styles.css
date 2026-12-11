@@ -64,7 +64,7 @@ main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 
 .cat { margin: 0; }
 .cat h3 { display: flex; align-items: flex-end; gap: 8px; margin: 0; height: var(--row); padding: 0 14px 6px; padding-inline-start: 56px;
   font-family: var(--title); font-size: 1.65rem; font-weight: 700; color: var(--red); letter-spacing: .5px; }
-.cat h3 > span:first-child { font-size: 1.05rem; filter: saturate(.6); }
+.cat h3 > .ic { width: 1.7rem; height: 1.7rem; flex: none; align-self: center; margin-top: 6px; transform: rotate(-4deg); }
 .cat h3 small { font-family: var(--hand); font-size: .8rem; color: var(--pencil); font-weight: 400; }
 .cat h3 .sp { flex: 1; }
 .rows { display: flex; flex-direction: column; }
@@ -181,7 +181,7 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 .chip.on { border-style: solid; background: var(--hl); color: var(--ink); border-color: var(--ink); }
 .cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 4px; }
 .catbtn { display: flex; flex-direction: column; align-items: center; gap: 0; padding: 6px 2px; font-size: .78rem; border-radius: 6px; color: var(--pencil); }
-.catbtn span { font-size: 1.3rem; filter: saturate(.6); }
+.catbtn .ic { width: 1.6rem; height: 1.6rem; margin-bottom: 2px; }
 .catbtn.on { color: var(--ink); outline: 2px solid var(--red); border-radius: 48% 52% 45% 55% / 55% 45% 55% 45%; }
 .sheet-foot { display: flex; justify-content: space-between; gap: 8px; padding-top: 8px; position: sticky; bottom: 0; background: var(--paper); }
 .lists { display: flex; flex-direction: column; }
@@ -248,3 +248,7 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 #tour .tdots { flex: 1; text-align: center; color: var(--pencil); font-size: .85rem; }
 .icon-btn.armed[data-act=clearAll] { color: #fff; transform: none; padding: 0 12px; }
 #tour.nospot { background: rgba(40,30,10,.55); }
+
+/* hand-drawn pen icons (icons.js), same style as the clear-all trash can */
+.ic { display: inline-block; vertical-align: middle; }
+.em .ic.cart { width: 1.5em; height: 1.5em; transform: rotate(-4deg) translateY(.2em); }

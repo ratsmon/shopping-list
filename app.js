@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { STR } from './i18n.js';
 import { CATEGORIES, CAT, guess, stripNorm, emojiFor } from './categories.js';
+import { drawn, listIcon } from './icons.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -467,7 +468,7 @@ function render() {
   const draft = $('#addInput')?.value || '';
   app.innerHTML = `
     <header class="top">
-      <button class="list-pill" data-act="lists"><span class="em">${esc(list?.emoji || '🛒')}</span><span>${esc(list?.name || '')}</span><span class="chev">▾</span></button>
+      <button class="list-pill" data-act="lists"><span class="em">${listIcon(list?.emoji, esc)}</span><span>${esc(list?.name || '')}</span><span class="chev">▾</span></button>
       <div class="top-actions">
         <span id="sync">${syncBadge()}</span>
         <span class="count-badge" title="">${needed.length}</span>
@@ -489,7 +490,7 @@ function render() {
     <main id="scroller">
       ${!entries.length ? `<div class="empty"><div class="big">🧺</div><h2>${t().emptyTitle}</h2><p>${t().emptySub}</p></div>` : ''}
       ${groups.map(g => `<section class="cat" style="--hue:${hue(g.c.id)}">
-        <h3><span>${g.c.emoji}</span> ${esc(g.c[S.lang])} <small>${g.es.length}</small></h3>
+        <h3>${drawn(g.c.id)} ${esc(g.c[S.lang])} <small>${g.es.length}</small></h3>
         <div class="rows">${g.es.map(tile).join('')}</div></section>`).join('')}
       ${pending.length ? `<section class="cat pending"><h3>${t().pending} <small>${pending.length}</small></h3><div class="rows">${pending.sort(byName).map(tile).join('')}</div></section>` : ''}
       ${done.length ? `<section class="cat donesec"><h3>${t().done} <small>${done.length}</small>
@@ -613,7 +614,7 @@ function itemSheet(itemId, entryId) {
       ${allLabels.map(l => `<button class="chip" data-act="label" data-v="${esc(l)}">+ ${esc(l)}</button>`).join('')}</div>
     <form id="labelForm" class="row"><input id="newLabel" placeholder="${t().labelPh}"><button class="primary sm">＋</button></form>
     <label>${t().category}</label>
-    <div class="cats">${CATEGORIES.map(c => `<button class="catbtn ${it.category === c.id ? 'on' : ''}" data-act="cat" data-v="${c.id}"><span>${c.emoji}</span>${esc(c[S.lang])}</button>`).join('')}</div>
+    <div class="cats">${CATEGORIES.map(c => `<button class="catbtn ${it.category === c.id ? 'on' : ''}" data-act="cat" data-v="${c.id}">${drawn(c.id)}${esc(c[S.lang])}</button>`).join('')}</div>
     <div class="sheet-foot">
       ${e ? `<button class="danger" data-act="removeEntry">🗑️ ${t().removeFromList}</button>` : `<button class="danger" data-act="forgetItem">🗑️ ${t().forget}</button><button class="primary" data-act="addKnown">＋ ${t().addToList}</button>`}
       <button class="primary" data-act="closeSheet">${t().close}</button>
@@ -648,7 +649,7 @@ function listsSheet() {
   const count = id => [...S.entries.values()].filter(e => e.list_id === id && e.status === 'needed').length;
   sheet(`<h2>${t().lists}</h2>
     <div class="lists">${S.lists.map(l => `<div class="lrow ${l.id === S.listId ? 'on' : ''}">
-      <button class="lmain" data-act="pickList" data-id="${l.id}"><span class="em">${esc(l.emoji)}</span><span class="grow">${esc(l.name)}</span><span class="cnt">${count(l.id)}</span></button>
+      <button class="lmain" data-act="pickList" data-id="${l.id}"><span class="em">${listIcon(l.emoji, esc)}</span><span class="grow">${esc(l.name)}</span><span class="cnt">${count(l.id)}</span></button>
       <button class="star ${l.is_default ? 'on' : ''}" data-act="defList" data-id="${l.id}" title="${l.is_default ? t().isDefault : t().makeDefault}">${l.is_default ? '⭐' : '☆'}</button>
       <button class="mini" data-act="renameList" data-id="${l.id}">✏️</button>
       ${S.lists.length > 1 ? `<button class="mini warn" data-act="delList" data-id="${l.id}">🗑️</button>` : ''}
