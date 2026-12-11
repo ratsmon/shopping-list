@@ -84,8 +84,8 @@ async function loadHouseholds() {
   S.households = data.map(r => r.households).filter(Boolean);
 }
 async function loadHousehold(hid) {
+  if (hid !== S.hid) { S.listId = null; S.filter.clear(); }
   S.hid = hid; localStorage.setItem('hid', hid);
-  S.listId = null; S.filter.clear();
   await fetchData();
   subscribe();
   mergeDuplicates().catch(e => console.warn('merge failed', e));
@@ -99,19 +99,19 @@ async function mergeDuplicates() {
   let changed = false;
   for (const g of groups.values()) {
     if (g.length < 2) continue;
-    g.sort((a, b) => score(b) - score(a));
+    g.sort((a, b) => score(b) - score(a) || (a.id < b.id ? -1 : 1)); // deterministic, so two devices pick the same winner
     const [win, ...losers] = g;
     for (const lo of losers) {
       for (const e of entriesOf(lo.id)) {
         const twin = [...S.entries.values()].find(x => x.list_id === e.list_id && x.item_id === win.id);
         if (twin) {
-          if (twin.status === 'done' && e.status !== 'done') await setEntry(twin, { status: e.status });
-          S.entries.delete(e.id); await run(sb.from('entries').delete().eq('id', e.id));
-        } else { e.item_id = win.id; await run(sb.from('entries').update({ item_id: win.id }).eq('id', e.id)); }
+          if (twin.status === 'done' && e.status !== 'done') setEntry(twin, { status: e.status });
+          S.entries.delete(e.id); remove('entries', [e.id]);
+        } else change('entries', e, { item_id: win.id });
       }
       const labels = [...new Set([...(win.labels || []), ...(lo.labels || [])])];
-      if (labels.length !== (win.labels || []).length) { win.labels = labels; await run(sb.from('items').update({ labels }).eq('id', win.id)); }
-      S.items.delete(lo.id); await run(sb.from('items').delete().eq('id', lo.id));
+      if (labels.length !== (win.labels || []).length) change('items', win, { labels });
+      S.items.delete(lo.id); remove('items', [lo.id]);
       changed = true;
     }
   }
@@ -130,6 +130,7 @@ async function fetchData() {
   S.lists = l.data; S.members = m.data;
   S.items = new Map(i.data.map(x => [x.id, x]));
   S.entries = new Map(e.data.map(x => [x.id, x]));
+  overlayOutbox();
   if (!S.lists.some(x => x.id === S.listId)) S.listId = (S.lists.find(x => x.is_default) || S.lists[0])?.id || null;
 }
 function memberName(id) { return S.members.find(m => m.user_id === id)?.display_name || t().someone; }
@@ -155,7 +156,7 @@ function subscribe() {
   const ch = S.channel;
 }
 let downTimer = null;
-function setOffline(v) { if (S.offline !== v) { S.offline = v; render(); } }
+function setOffline(v) { if (S.offline !== v) { S.offline = v; renderSync(); } }
 function onStatus(ch, status) {
   if (ch !== S.channel) return; // an old channel we replaced
   if (status === 'SUBSCRIBED') {
@@ -170,14 +171,18 @@ function onStatus(ch, status) {
     if (S.channel?.state !== 'joined') { setOffline(true); subscribe(); }
   }, 6000);
 }
-async function refresh() { if (!S.hid) return; try { await fetchData(); render(); } catch (e) { console.warn('refresh failed', e); } }
+async function refresh() { if (!S.hid || !S.authed) return; try { await flush(); await fetchData(); render(); await mergeDuplicates(); } catch (e) { console.warn('refresh failed', e); } }
 function wake() {
+  if (!S.authed) { if (S.user && navigator.onLine !== false) reauth(); return; }
+  flush();
   if (!S.hid) return;
   refresh();
   if (S.channel?.state !== 'joined') subscribe();
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); else saveSnap(); });
 window.addEventListener('online', wake);
+window.addEventListener('offline', () => setOffline(true));
+window.addEventListener('pagehide', saveSnap);
 
 async function ensureMember(id) {
   if (!id || S.members.some(m => m.user_id === id)) return;
@@ -199,10 +204,213 @@ async function onEntry(row, prev) {
 
 async function run(q) { const { data, error } = await q; if (error) { console.error(error); toast(t().error); throw error; } return data; }
 
-function setEntry(e, patch) {
-  Object.assign(e, patch, { updated_at: new Date().toISOString(), updated_by: S.user.id, _v: 1 });
-  render();
-  return run(sb.from('entries').update(patch).eq('id', e.id));
+// ---------- offline outbox ----------
+// Every write is applied locally first, then queued here and sent in order. The queue survives
+// restarts (localStorage), so edits made offline are replayed when the connection is back.
+// Replays that are no longer fresh are merged with whatever others changed meanwhile:
+//  - a field someone else changed since we last saw it keeps their value (entries: the later edit wins),
+//  - labels are merged as sets,
+//  - two people adding the same thing end up with one item / one entry,
+//  - an offline delete doesn't remove a row someone else touched after it.
+const COLS = {
+  items: ['id', 'household_id', 'name', 'norm', 'category', 'labels'],
+  entries: ['id', 'list_id', 'item_id', 'household_id', 'status', 'qty', 'note'],
+  lists: ['id', 'household_id', 'name', 'emoji', 'is_default'],
+};
+const OUTBOX = () => 'outbox-' + (S.user?.id || '');
+S.outbox = [];
+const saveOutbox = () => { try { localStorage.setItem(OUTBOX(), JSON.stringify(S.outbox.map(({ busy, ...o }) => o))); } catch {} };
+const loadOutbox = () => { try { S.outbox = JSON.parse(localStorage.getItem(OUTBOX()) || '[]'); } catch { S.outbox = []; } };
+const cols = (t, r) => Object.fromEntries(COLS[t].filter(k => k in r).map(k => [k, r[k] ?? null]));
+const norm0 = v => (v === undefined || v === '' ? null : v);
+const same = (a, b) => JSON.stringify(norm0(a)) === JSON.stringify(norm0(b));
+const fresh = op => !op.off && !op.tries && Date.now() - op.at < 8000;
+
+function enqueue(op) {
+  op.at = Date.now(); op.tries = 0; op.qid = uid();
+  op.off = navigator.onLine === false || !!S.offline || !S.authed; // made while offline: merge carefully on replay
+  const idle = S.outbox.filter(o => !o.busy);
+  if (op.k === 'upd') {
+    const ins = idle.find(o => o.k === 'ins' && o.t === op.t && o.rows.some(r => r.id === op.id));
+    if (ins) { Object.assign(ins.rows.find(r => r.id === op.id), cols(op.t, op.patch)); return kick(); }
+    const prev = idle.findLast(o => o.k === 'upd' && o.t === op.t && o.id === op.id);
+    if (prev) { prev.base = { ...op.base, ...prev.base }; Object.assign(prev.patch, op.patch); prev.at = op.at; prev.off ||= op.off; return kick(); }
+  }
+  if (op.k === 'del') {
+    // deleting something that never reached the server: just forget the queued insert/updates
+    const ids = new Set(op.ids), unsent = new Set();
+    S.outbox = S.outbox.filter(o => o.busy || !(o.t === op.t && o.k === 'upd' && ids.has(o.id)));
+    for (const o of S.outbox) if (!o.busy && o.k === 'ins' && o.t === op.t) o.rows = o.rows.filter(r => (ids.has(r.id) ? (unsent.add(r.id), false) : true));
+    S.outbox = S.outbox.filter(o => o.busy || o.k !== 'ins' || o.rows.length);
+    op.ids = op.ids.filter(id => !unsent.has(id));
+  }
+  if (op.k !== 'del' || op.ids.length) S.outbox.push(op);
+  kick();
+}
+function kick() { saveOutbox(); flush(); }
+
+// Public helpers used by the UI. They change local state right away.
+function change(table, row, patch) {
+  const base = Object.fromEntries(Object.keys(patch).map(k => [k, row[k] ?? null]));
+  Object.assign(row, patch);
+  if (table === 'entries') Object.assign(row, { updated_at: new Date().toISOString(), updated_by: S.user.id, _v: 1 });
+  enqueue({ k: 'upd', t: table, id: row.id, patch: { ...patch }, base });
+}
+const insert = (table, rows) => rows.length && enqueue({ k: 'ins', t: table, rows: rows.map(r => cols(table, r)) });
+const remove = (table, ids) => ids.length && enqueue({ k: 'del', t: table, ids: [...ids] });
+
+function setEntry(e, patch) { change('entries', e, patch); render(); }
+
+let flushing = null, retryT = null, retryMs = 2000;
+function flush() {
+  if (flushing) return flushing;
+  flushing = (async () => {
+    let merged = false;
+    while (S.outbox.length && S.authed && navigator.onLine !== false) {
+      const op = S.outbox[0]; op.busy = true;
+      try {
+        if (await send(op)) merged = true;
+        S.outbox.shift(); saveOutbox(); retryMs = 2000;
+        if (S.offline && S.channel?.state === 'joined') setOffline(false);
+      } catch (err) {
+        op.busy = false;
+        if (transient(err)) {
+          op.tries++; saveOutbox();
+          if (err.status === 401 || /JWT/i.test(err.message)) sb.auth.refreshSession().catch(() => {});
+          clearTimeout(retryT); retryT = setTimeout(flush, retryMs); retryMs = Math.min(retryMs * 2, 60000);
+          if (!err.status) setOffline(true);
+          break;
+        }
+        console.warn('sync: dropped', op, err);
+        if (fresh(op)) toast(t().error);
+        S.outbox.shift(); saveOutbox(); merged = true;
+      }
+    }
+    renderSync();
+    if (merged && !S.outbox.length) refresh();
+  })().finally(() => { flushing = null; });
+  return flushing;
+}
+const transient = err => !err.status || err.status === 401 || err.status === 408 || err.status === 429 || err.status >= 500;
+function ok(res) {
+  if (res.error) throw Object.assign(new Error(res.error.message), { code: res.error.code, status: res.status });
+  return res.data;
+}
+
+// returns true when it had to merge with someone else's changes (caller then refreshes)
+async function send(op) {
+  const fromStale = !fresh(op);
+  if (op.k === 'ins') {
+    if (op.t === 'lists' || op.rows.length === 1) return insertRows(op, op.rows);
+    try { ok(await sb.from(op.t).insert(op.rows)); return false; }
+    catch (err) { if (err.code !== '23505') throw err; return insertRows(op, op.rows); } // a duplicate somewhere: go row by row
+  }
+  if (op.k === 'del') {
+    let ids = op.ids;
+    if (fromStale && op.t === 'entries') { // keep rows someone else changed after our delete
+      const rows = ok(await sb.from('entries').select('id, updated_at, updated_by').in('id', ids));
+      ids = rows.filter(r => r.updated_by === S.user.id || Date.parse(r.updated_at) <= op.at).map(r => r.id);
+      if (ids.length < op.ids.length) { if (ids.length) ok(await sb.from('entries').delete().in('id', ids)); return true; }
+    }
+    if (ids.length) ok(await sb.from(op.t).delete().in('id', ids));
+    return false;
+  }
+  // update
+  if (!fromStale) { ok(await sb.from(op.t).update(op.patch).eq('id', op.id)); return false; }
+  const cur = ok(await sb.from(op.t).select('*').eq('id', op.id).maybeSingle());
+  if (!cur) return true; // deleted meanwhile
+  const theirsLater = cur.updated_at && cur.updated_by !== S.user.id && Date.parse(cur.updated_at) > op.at;
+  const patch = {}; let conflict = false;
+  for (const [k, mine] of Object.entries(op.patch)) {
+    const base = op.base[k], theirs = cur[k];
+    if (same(theirs, mine)) continue;
+    if (same(theirs, base)) { patch[k] = mine; continue; } // only we changed it
+    conflict = true;
+    if (k === 'labels') { const add = (mine || []).filter(x => !(base || []).includes(x)), del = (base || []).filter(x => !(mine || []).includes(x)); patch[k] = [...new Set([...(theirs || []), ...add])].filter(x => !del.includes(x)); }
+    else if (op.t === 'entries' && !theirsLater) patch[k] = mine; // our edit is the later one
+    // otherwise keep theirs
+  }
+  if (Object.keys(patch).length) {
+    try { ok(await sb.from(op.t).update(patch).eq('id', op.id)); }
+    catch (err) { if (err.code === '23505') return true; throw err; } // e.g. renamed into an existing item
+  }
+  return conflict;
+}
+
+async function insertRows(op, rows) {
+  let merged = false;
+  for (const row of rows) {
+    try { ok(await sb.from(op.t).insert(row)); continue; }
+    catch (err) {
+      if (err.code === '23503') { merged = true; continue; } // its list/item is gone
+      if (err.code !== '23505') throw err;
+    }
+    merged = true;
+    if (op.t === 'items') { // someone added the same product: use theirs
+      const ex = ok(await sb.from('items').select('*').eq('household_id', row.household_id).eq('norm', row.norm).maybeSingle());
+      if (ex && ex.id !== row.id) {
+        remapItem(row.id, ex);
+        const labels = [...new Set([...(ex.labels || []), ...(row.labels || [])])];
+        if (labels.length !== (ex.labels || []).length) ok(await sb.from('items').update({ labels }).eq('id', ex.id));
+      }
+    } else if (op.t === 'entries') { // the same product was added to the same list
+      const ex = ok(await sb.from('entries').select('*').eq('list_id', row.list_id).eq('item_id', row.item_id).maybeSingle());
+      if (!ex || ex.id === row.id) continue; // it was our own insert after all
+      remapEntry(row.id, ex);
+      const patch = {};
+      const tickedAfter = ex.updated_by !== S.user.id && Date.parse(ex.updated_at) > op.at;
+      if (ex.status !== 'needed' && row.status === 'needed' && !tickedAfter) patch.status = 'needed';
+      if (row.qty && !same(row.qty, ex.qty) && !tickedAfter) patch.qty = row.qty;
+      if (row.note && !ex.note) patch.note = row.note;
+      if (Object.keys(patch).length) ok(await sb.from('entries').update(patch).eq('id', ex.id));
+    }
+  }
+  return merged;
+}
+
+// our local id turned out to be a duplicate of a row on the server: point everything at theirs
+function remapItem(from, to) {
+  if (!S.items.has(to.id)) S.items.set(to.id, to);
+  S.items.delete(from);
+  for (const e of S.entries.values()) if (e.item_id === from) e.item_id = to.id;
+  for (const o of S.outbox) {
+    if (o.k === 'ins' && o.t === 'entries') o.rows.forEach(r => { if (r.item_id === from) r.item_id = to.id; });
+    if (o.t === 'items') { if (o.id === from) o.id = to.id; if (o.ids) o.ids = o.ids.map(x => (x === from ? to.id : x)); }
+    if (o.k === 'upd' && o.t === 'entries' && o.patch.item_id === from) o.patch.item_id = to.id;
+  }
+  saveOutbox(); render();
+}
+function remapEntry(from, to) {
+  const mine = S.entries.get(from); S.entries.delete(from);
+  S.entries.set(to.id, { ...to, ...(mine && mine.status === 'needed' ? { status: 'needed', qty: mine.qty || to.qty } : {}) });
+  for (const o of S.outbox) if (o.t === 'entries') {
+    if (o.id === from) o.id = to.id;
+    if (o.ids) o.ids = o.ids.map(x => (x === from ? to.id : x));
+    if (o.k === 'ins') o.rows = o.rows.filter(r => r.id !== from);
+  }
+  S.outbox = S.outbox.filter(o => o.k !== 'ins' || o.rows.length || o.busy);
+  saveOutbox(); render();
+}
+
+// re-apply queued edits on top of freshly fetched server data, so nothing "jumps back"
+function overlayOutbox() {
+  for (const o of S.outbox) {
+    if (o.t === 'lists') {
+      if (o.k === 'ins') o.rows.forEach(r => { if (!S.lists.some(l => l.id === r.id)) S.lists.push({ ...r }); });
+      if (o.k === 'upd') { const l = S.lists.find(x => x.id === o.id); if (l) Object.assign(l, o.patch); }
+      if (o.k === 'del') S.lists = S.lists.filter(l => !o.ids.includes(l.id));
+      continue;
+    }
+    const m = o.t === 'items' ? S.items : S.entries;
+    if (o.k === 'ins') o.rows.forEach(r => {
+      if (m.has(r.id)) return;
+      if (o.t === 'items') { const ex = [...S.items.values()].find(i => i.norm === r.norm); if (ex) return remapItem(r.id, ex); }
+      if (o.t === 'entries') { const ex = [...S.entries.values()].find(e => e.list_id === r.list_id && e.item_id === r.item_id); if (ex) return remapEntry(r.id, ex); }
+      m.set(r.id, { ...r, updated_by: S.user.id, updated_at: new Date(o.at).toISOString(), _v: 1 });
+    });
+    if (o.k === 'upd') { const r = m.get(o.id); if (r) Object.assign(r, o.patch); }
+    if (o.k === 'del') o.ids.forEach(id => m.delete(id));
+  }
 }
 
 async function addTexts(texts, { quiet = false } = {}) {
@@ -230,8 +438,8 @@ async function addTexts(texts, { quiet = false } = {}) {
   const n = newEntries.length + revived.filter(([, p]) => p.status).length;
   render();
   revived.forEach(([e, p]) => setEntry(e, p));
-  if (newItems.length) await run(sb.from('items').insert(newItems.map(({ id, household_id, name, norm, category, labels }) => ({ id, household_id, name, norm, category, labels }))));
-  if (newEntries.length) await run(sb.from('entries').insert(newEntries.map(({ id, list_id, item_id, household_id, status, qty }) => ({ id, list_id, item_id, household_id, status, qty }))));
+  insert('items', newItems);
+  insert('entries', newEntries);
   if (!quiet) {
     if (texts.length > 1) toast(skipped ? t().addedSkipped(n, skipped) : t().added(n));
     else if (skipped && !n) toast(t().alreadyOn);
@@ -261,7 +469,7 @@ function render() {
     <header class="top">
       <button class="list-pill" data-act="lists"><span class="em">${esc(list?.emoji || '🛒')}</span><span>${esc(list?.name || '')}</span><span class="chev">▾</span></button>
       <div class="top-actions">
-        ${S.offline ? `<span class="offline" title="${t().offline}">📡</span>` : ''}
+        <span id="sync">${syncBadge()}</span>
         <span class="count-badge" title="">${needed.length}</span>
         ${entries.length ? `<button class="icon-btn" data-act="clearAll" aria-label="${t().clearAll}" title="${t().clearAll}"><svg class="drawn" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3.5c8.8-.4 16.2 6.3 16.5 15.6.3 9.6-6.9 17.3-16.7 17.4C10.6 36.6 3.4 29.7 3.6 20.4 3.8 11 10.9 3.9 20 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M12.6 13.4l15.1-.3M17.4 12.9l.6-2.7 4.3-.1.8 2.6M14.2 14.3l1.6 14.4c.1.9.8 1.5 1.7 1.5l5.7-.1c.9 0 1.6-.7 1.7-1.6l1.2-14.3M18.4 17.6l.4 9M22.3 17.4l-.3 9.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : ''}
         <button class="icon-btn" data-act="menu" aria-label="${t().menu}">☰</button>
@@ -293,6 +501,41 @@ function render() {
   $('#scroller').scrollTop = prevScroll;
   const inp = $('#addInput'); inp.value = draft; if (focused) inp.focus();
   renderSuggest();
+  queueSnap();
+}
+function syncBadge() {
+  const n = S.outbox.length, stuck = n && S.outbox[0].tries;
+  if (!S.offline && !stuck) return '';
+  return `<button class="offline" data-act="syncInfo" title="${esc(n ? t().unsynced(n) : t().offline)}">📡${n ? `<b>${n}</b>` : ''}</button>`;
+}
+function renderSync() { const el = $('#sync'); if (el) el.innerHTML = syncBadge(); }
+
+// ---------- local snapshot: open instantly (and offline) with the last synced lists ----------
+const AUTH_KEY = `sb-${new URL(SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
+const SNAP = id => 'snap-' + id;
+let snapTimer;
+function queueSnap() { clearTimeout(snapTimer); snapTimer = setTimeout(saveSnap, 300); }
+function saveSnap() {
+  if (!S.user || !S.hid) return;
+  try {
+    localStorage.setItem('lastUser', S.user.id);
+    localStorage.setItem(SNAP(S.user.id), JSON.stringify({ hid: S.hid, listId: S.listId, households: S.households, members: S.members, lists: S.lists, items: [...S.items.values()], entries: [...S.entries.values()], at: Date.now() }));
+  } catch {}
+}
+function loadSnap() {
+  const id = localStorage.getItem('lastUser');
+  if (!id || !localStorage.getItem(AUTH_KEY)) return false;
+  try {
+    const sn = JSON.parse(localStorage.getItem(SNAP(id)) || 'null'); if (!sn?.hid) return false;
+    S.user = { id, cached: true };
+    Object.assign(S, { hid: sn.hid, listId: sn.listId, households: sn.households || [], members: sn.members || [], lists: sn.lists || [], items: new Map(sn.items.map(x => [x.id, x])), entries: new Map(sn.entries.map(x => [x.id, x])), snapAt: sn.at });
+    loadOutbox(); overlayOutbox();
+    return true;
+  } catch { return false; }
+}
+function forgetLocal() {
+  const id = S.user?.id; if (!id) return;
+  localStorage.removeItem(SNAP(id)); localStorage.removeItem('outbox-' + id); localStorage.removeItem('lastUser');
 }
 function hue(id) { return { produce: 120, bakery: 35, dairy: 205, meat: 0, deli: 25, pantry: 45, spices: 15, breakfast: 30, snacks: 320, drinks: 190, frozen: 195, cleaning: 260, hygiene: 280, baby: 340, pets: 85, home: 60, other: 220 }[id] ?? 220; }
 function tile(e) {
@@ -377,7 +620,7 @@ function itemSheet(itemId, entryId) {
     </div>`, {
     onClose: () => {
       const nm = $('#iname', el)?.value.trim();
-      if (nm && nm !== it.name) { it.name = nm; it.norm = stripNorm(nm); run(sb.from('items').update({ name: nm, norm: it.norm }).eq('id', it.id)); }
+      if (nm && nm !== it.name) change('items', it, { name: nm, norm: stripNorm(nm) });
       if (e) {
         const q = $('#iqty', el).value.trim() || null, n = $('#inote', el).value.trim() || null;
         if (q !== (e.qty || null) || n !== (e.note || null)) setEntry(e, { qty: q, note: n });
@@ -389,7 +632,7 @@ function itemSheet(itemId, entryId) {
   $('#labelForm', el).addEventListener('submit', ev => { ev.preventDefault(); const v = $('#newLabel', el).value.trim(); if (v) setLabels(it, [...new Set([...(it.labels || []), v])], entryId); });
 }
 function setLabels(it, labels, entryId) {
-  it.labels = labels; run(sb.from('items').update({ labels }).eq('id', it.id));
+  change('items', it, { labels });
   const w = $('.sheet-wrap'); w._onClose = null; // avoid double-save; re-open fresh
   savePending(); itemSheetSwap(it.id, entryId);
 }
@@ -417,7 +660,7 @@ function listsSheet() {
     ev.preventDefault(); const name = $('#nlName').value.trim(); if (!name) return;
     const l = { id: uid(), household_id: S.hid, name, emoji: $('#nlEmoji').value, is_default: false, created_at: new Date().toISOString() };
     S.lists.push(l); S.listId = l.id; closeSheet(); render();
-    await run(sb.from('lists').insert({ id: l.id, household_id: l.household_id, name: l.name, emoji: l.emoji }));
+    insert('lists', [{ id: l.id, household_id: l.household_id, name: l.name, emoji: l.emoji }]);
   });
 }
 
@@ -531,7 +774,7 @@ app.addEventListener('pointercancel', endSwipe);
 app.addEventListener('scroll', () => clearTimeout(pressTimer), true);
 function removeWithUndo(e) {
   S.entries.delete(e.id); render();
-  const del = setTimeout(() => run(sb.from('entries').delete().eq('id', e.id)), 4500);
+  const del = setTimeout(() => remove('entries', [e.id]), 4500);
   toast(t().removed, { label: t().undo, fn: () => { clearTimeout(del); S.entries.set(e.id, e); render(); flash(e.id); } });
 }
 app.addEventListener('contextmenu', ev => { if (ev.target.closest('.tile')) ev.preventDefault(); });
@@ -562,26 +805,26 @@ document.addEventListener('click', async ev => {
     case 'lists': listsSheet(); break;
     case 'menu': menuSheet(); break;
     case 'pickList': S.listId = id; S.filter.clear(); closeSheet(); render(); break;
-    case 'defList': { const l = S.lists.find(x => x.id === id); S.lists.forEach(x => x.is_default = x.id === id); listsSheet(); $('.sheet-wrap').classList.add('instant'); await run(sb.from('lists').update({ is_default: true }).eq('id', l.id)); break; }
+    case 'defList': { const l = S.lists.find(x => x.id === id); S.lists.forEach(x => { if (x !== l) x.is_default = false; }); change('lists', l, { is_default: true }); listsSheet(); $('.sheet-wrap').classList.add('instant'); break; }
     case 'renameList': {
       const row = b.closest('.lrow'); const l = S.lists.find(x => x.id === id);
       row.innerHTML = `<form class="row grow" data-rename="${id}"><input value="${esc(l.name)}"><button class="primary sm">✓</button></form>`;
       const f = row.querySelector('form'); f.querySelector('input').focus();
-      f.addEventListener('submit', async e2 => { e2.preventDefault(); const nm = f.querySelector('input').value.trim(); if (nm) { l.name = nm; listsSheet(); $('.sheet-wrap').classList.add('instant'); render(); await run(sb.from('lists').update({ name: nm }).eq('id', id)); } });
+      f.addEventListener('submit', async e2 => { e2.preventDefault(); const nm = f.querySelector('input').value.trim(); if (nm) { change('lists', l, { name: nm }); listsSheet(); $('.sheet-wrap').classList.add('instant'); render(); } });
       break;
     }
     case 'delList': {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().sure; setTimeout(() => b.classList.remove('armed'), 3000); return; }
       const l = S.lists.find(x => x.id === id);
       S.lists = S.lists.filter(x => x.id !== id); [...S.entries.values()].forEach(e => { if (e.list_id === id) S.entries.delete(e.id); });
-      if (l.is_default && S.lists[0]) { S.lists[0].is_default = true; run(sb.from('lists').update({ is_default: true }).eq('id', S.lists[0].id)); }
+      if (l.is_default && S.lists[0]) change('lists', S.lists[0], { is_default: true });
       if (S.listId === id) S.listId = (S.lists.find(x => x.is_default) || S.lists[0]).id;
       listsSheet(); $('.sheet-wrap').classList.add('instant'); render();
-      await run(sb.from('lists').delete().eq('id', id));
+      remove('lists', [id]);
       break;
     }
     case 'status': { const e = S.entries.get(sh.dataset.entry); savePending(); $('.sheet-wrap')._onClose = null; setEntry(e, { status: v }); itemSheetSwap(e.item_id, e.id); break; }
-    case 'cat': { const it = S.items.get(sh.dataset.item); it.category = v; savePending(); run(sb.from('items').update({ category: v }).eq('id', it.id)); $('.sheet-wrap')._onClose = null; itemSheetSwap(it.id, sh.dataset.entry); render(); break; }
+    case 'cat': { const it = S.items.get(sh.dataset.item); savePending(); change('items', it, { category: v }); $('.sheet-wrap')._onClose = null; itemSheetSwap(it.id, sh.dataset.entry); render(); break; }
     case 'label': { const it = S.items.get(sh.dataset.item); setLabels(it, [...new Set([...(it.labels || []), v])], sh.dataset.entry); render(); break; }
     case 'unlabel': { const it = S.items.get(sh.dataset.item); setLabels(it, (it.labels || []).filter(x => x !== v), sh.dataset.entry); render(); break; }
     case 'removeEntry': {
@@ -593,7 +836,7 @@ document.addEventListener('click', async ev => {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().sure; return; }
       const id = sh.dataset.item; $('.sheet-wrap')._onClose = null; closeSheet();
       S.items.delete(id); [...S.entries.values()].forEach(x => { if (x.item_id === id) S.entries.delete(x.id); }); render();
-      await run(sb.from('items').delete().eq('id', id));
+      remove('items', [id]);
       break;
     }
     case 'addKnown': { const it = S.items.get(sh.dataset.item); closeSheet(); await addTexts([it.name]); break; }
@@ -617,7 +860,8 @@ document.addEventListener('click', async ev => {
       break;
     }
     case 'lang': S.lang = S.lang === 'he' ? 'en' : 'he'; localStorage.setItem('lang', S.lang); applyLang(); closeSheet(); render(); break;
-    case 'signout': closeSheet(); await sb.auth.signOut(); localStorage.removeItem('hid'); location.reload(); break;
+    case 'signout': closeSheet(); forgetLocal(); await sb.auth.signOut(); localStorage.removeItem('hid'); location.reload(); break;
+    case 'syncInfo': toast(S.outbox.length ? t().unsynced(S.outbox.length) : t().offline); wake(); break;
     case 'switchHH': closeSheet(); await loadHousehold(id); render(); break;
     case 'newHH': closeSheet(); S.hid = null; S._creatingExtra = true; render(); break;
     case 'createHH': {
@@ -644,7 +888,7 @@ function clearEntries(pred) {
   if (!gone.length) return;
   gone.forEach(e => S.entries.delete(e.id)); render(); buzz(20);
   const ids = gone.map(e => e.id);
-  const del = setTimeout(() => run(sb.from('entries').delete().in('id', ids)), 5000);
+  const del = setTimeout(() => remove('entries', ids), 5000);
   toast(t().cleared(gone.length), { label: t().undo, fn: () => { clearTimeout(del); gone.forEach(e => S.entries.set(e.id, e)); render(); } });
 }
 function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
@@ -728,7 +972,9 @@ function maybeAutoTour() {
 
 // ---------- boot ----------
 async function afterAuth() {
+  const cachedView = !!S.hid;
   try {
+    loadOutbox(); flush();
     await loadHouseholds();
     const code = localStorage.getItem('pendingJoin');
     if (code && myName()) {
@@ -738,16 +984,41 @@ async function afterAuth() {
     const saved = localStorage.getItem('hid');
     const hid = S.households.find(h => h.id === saved)?.id || S.households[0]?.id;
     if (hid) await loadHousehold(hid); else S.hid = null;
-  } catch (e) { console.error(e); toast(t().error); }
+  } catch (e) {
+    console.warn(e);
+    if (cachedView) { setOffline(true); S._needSync = true; if (!S.channel) subscribe(); return; } // keep showing the saved lists
+    toast(t().error);
+  }
   render();
   maybeAutoTour();
 }
-let booted = false;
-sb.auth.onAuthStateChange((event, session) => {
+// Signed in again (or the token refreshed after being offline): start syncing.
+function onSession(session) {
   const u = session?.user || null;
-  if (u && (!S.user || S.user.id !== u.id)) { S.user = u; afterAuth(); }
-  else if (!u && event !== 'INITIAL_SESSION' || (!u && !booted)) { S.user = null; render(); }
-  booted = true;
+  S.authed = !!u;
+  if (!u) return;
+  if (!S.user || S.user.id !== u.id) {
+    if (S.user) { S.hid = null; S.items = new Map(); S.entries = new Map(); S.lists = []; S.outbox = []; }
+    S.user = u; afterAuth();
+  } else if (S.user.cached) { S.user = u; afterAuth(); }
+  else flush();
+}
+let reauthing = null;
+function reauth() { // offline start with an expired token: try to refresh it now that we may be online
+  reauthing ||= sb.auth.getSession().then(({ data }) => { if (data.session && !S.authed) onSession(data.session); }).catch(() => {}).finally(() => { reauthing = null; });
+}
+// 1. paint the last synced lists right away, before any network
+if (loadSnap()) { S.offline = navigator.onLine === false; render(); }
+// 2. then sign in and sync in the background
+sb.auth.onAuthStateChange((event, session) => {
+  setTimeout(() => {
+    if (session?.user) return onSession(session);
+    S.authed = false;
+    const signedOut = event === 'SIGNED_OUT' || !localStorage.getItem(AUTH_KEY);
+    if (signedOut) { if (S.user) forgetLocal(); S.user = null; S.hid = null; render(); }
+    else if (S.user?.cached) { setOffline(true); } // session saved but can't refresh yet (offline): keep the saved view
+    else if (!S.user) render();
+  }, 0);
 });
 if ('serviceWorker' in navigator) {
   const hadController = !!navigator.serviceWorker.controller;

@@ -47,7 +47,10 @@ button { cursor: pointer; border: 0; background: none; }
 .icon-btn { width: 40px; height: 40px; border-radius: 50%; font-size: 1.25rem; color: var(--ink); }
 .icon-btn:active { background: var(--paper2); }
 .icon-btn.armed { width: auto; padding: 0 12px; border-radius: 8px; background: var(--red); color: #fff; font-size: .9rem; font-weight: 600; animation: pop .2s; }
-.offline { font-size: 1rem; opacity: .6; filter: grayscale(1); animation: bob 1.6s ease-in-out infinite; }
+#sync { display: contents; }
+.offline { position: relative; font-size: 1rem; padding: 4px; background: none; border: 0; animation: bob 1.6s ease-in-out infinite; }
+.offline b { position: absolute; top: -4px; inset-inline-end: -6px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+  background: var(--ink); color: #fff; font-size: .7rem; line-height: 18px; text-align: center; animation: pop .25s; }
 
 /* label filters = little paper tabs */
 .filters { display: flex; gap: 6px; overflow-x: auto; padding: 8px 14px 6px; padding-inline-start: 56px; scrollbar-width: none; border-bottom: 1px solid var(--rule); }
