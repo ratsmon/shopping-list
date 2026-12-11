@@ -575,7 +575,8 @@ function renderLogin() {
 function renderOnboarding() {
   const code = localStorage.getItem('pendingJoin') || '';
   app.innerHTML = `<div class="hero">
-    <div class="logo">${drawn('home')}</div><h1>${t().welcome}</h1>
+    ${S.prevHid ? `<button class="back-top" data-act="backHH" aria-label="${t().back}">${S.lang === 'he' ? '→' : '←'}</button>` : ''}
+    <div class="logo">${drawn('home')}</div><h1>${S.prevHid ? t().newHousehold : t().welcome}</h1>
     <div class="card">
       <label>${t().yourName}</label><input id="dname" value="${esc(myName())}" placeholder="Roy / רועי">
     </div>
@@ -583,26 +584,53 @@ function renderOnboarding() {
       <button class="primary" data-act="createHH">${t().createHousehold}</button></div>`}
     <div class="card"><label>${t().joinHousehold}</label>
       <div class="row"><input id="jcode" value="${esc(code)}" placeholder="${t().inviteCode}" dir="ltr"><button class="primary" data-act="joinHH">${t().join}</button></div></div>
-    <button class="ghost" data-act="lang">${t().language}</button> <button class="ghost" data-act="signout">${t().signOut}</button></div>`;
+    ${S.prevHid ? `<button class="ghost" data-act="backHH">${S.lang === 'he' ? '→' : '←'} ${t().back}</button>` : `<button class="ghost" data-act="lang">${t().language}</button> <button class="ghost" data-act="signout">${t().signOut}</button>`}</div>`;
 }
 
+// ---------- back button / swipe-back ----------
+// Every sheet, the tour and the "another household" screen is a layer with its own history entry,
+// so the phone's back button (or swipe-back) closes the top layer instead of leaving the app.
+const layers = []; // [{ kind, close }] bottom → top
+function pushLayer(kind, close) { layers.push({ kind, close }); history.pushState({ depth: layers.length }, ''); }
+// the top layer becomes something else, keeping its history entry (e.g. menu → known items)
+function swapLayer(kind, close) { const top = layers.at(-1); if (top) Object.assign(top, { kind, close }); else pushLayer(kind, close); }
+// closed from the UI: close it and drop its history entry
+function closeTop() { const top = layers.pop(); if (!top) return; top.close(); history.back(); }
+window.addEventListener('popstate', ev => {
+  const d = ev.state?.depth || 0;
+  while (layers.length > d) layers.pop().close();
+});
+if (history.state?.depth) history.go(-history.state.depth); // reloaded with a sheet open: start from the bottom
+
 // ---------- sheets ----------
-function sheet(html, { onClose } = {}) {
-  closeSheet();
+const topWrap = () => [...document.querySelectorAll('.sheet-wrap:not(.closing):not(.under)')].pop() || null;
+// child: open on top of the current sheet, which comes back when this one closes (known items → item).
+// Otherwise a sheet replaces the open one in place.
+function sheet(html, { onClose, child, instant, onReveal } = {}) {
+  const cur = topWrap();
+  if (cur && child) cur.classList.add('under');
+  else if (cur) dismiss(cur, { instant });
   const wrap = document.createElement('div');
   wrap.className = 'sheet-wrap'; wrap.innerHTML = `<div class="sheet" role="dialog"><div class="grab"></div>${html}</div>`;
   wrap.addEventListener('click', ev => { if (ev.target === wrap) closeSheet(); });
-  wrap._onClose = onClose;
+  wrap._onClose = onClose; wrap._onReveal = onReveal;
   document.body.appendChild(wrap);
-  requestAnimationFrame(() => wrap.classList.add('open'));
+  if (instant) wrap.classList.add('open', 'instant');
+  else requestAnimationFrame(() => wrap.classList.add('open'));
+  if (!cur || child) pushLayer('sheet', () => { const w = topWrap(); if (w) dismiss(w, { reveal: true }); });
   return wrap.firstChild;
 }
-function closeSheet() {
-  const w = $('.sheet-wrap'); if (!w) return;
-  w._onClose?.(); w.classList.remove('open'); w.classList.add('closing'); setTimeout(() => w.remove(), 220);
+function dismiss(w, { instant, reveal } = {}) {
+  const f = w._onClose; w._onClose = null; f?.();
+  if (instant) w.remove();
+  else { w.classList.remove('open'); w.classList.add('closing'); setTimeout(() => w.remove(), 220); }
+  if (reveal) { const under = [...document.querySelectorAll('.sheet-wrap.under')].pop(); if (under) { under.classList.remove('under'); under._onReveal?.(); } }
 }
+function closeSheet() { if (layers.at(-1)?.kind === 'sheet') closeTop(); else { const w = topWrap(); if (w) dismiss(w, { reveal: true }); } }
+// close the open sheet without touching history, because the next screen takes over its back-button entry
+function leaveSheet() { document.querySelectorAll('.sheet-wrap').forEach(w => dismiss(w)); }
 
-function itemSheet(itemId, entryId) {
+function itemSheet(itemId, entryId, { child, instant } = {}) {
   const it = S.items.get(itemId); const e = entryId ? S.entries.get(entryId) : null;
   const allLabels = [...new Set([...S.items.values()].flatMap(i => i.labels || []))].filter(l => !(it.labels || []).includes(l)).sort();
   const el = sheet(`
@@ -628,25 +656,25 @@ function itemSheet(itemId, entryId) {
         if (q !== (e.qty || null) || n !== (e.note || null)) setEntry(e, { qty: q, note: n });
       }
       render();
-    },
+    }, child, instant,
   });
   el.dataset.item = itemId; el.dataset.entry = entryId || '';
   $('#labelForm', el).addEventListener('submit', ev => { ev.preventDefault(); const v = $('#newLabel', el).value.trim(); if (v) setLabels(it, [...new Set([...(it.labels || []), v])], entryId); });
 }
 function setLabels(it, labels, entryId) {
   change('items', it, { labels });
-  const w = $('.sheet-wrap'); w._onClose = null; // avoid double-save; re-open fresh
+  const w = topWrap(); w._onClose = null; // avoid double-save; re-open fresh
   savePending(); itemSheetSwap(it.id, entryId);
 }
 function savePending() {
-  const el = $('.sheet'); if (!el?.dataset.entry) return;
+  const el = topWrap()?.firstChild; if (!el?.dataset.entry) return;
   const e = S.entries.get(el.dataset.entry); if (!e) return;
   const q = $('#iqty', el).value.trim() || null, n = $('#inote', el).value.trim() || null;
   if (q !== (e.qty || null) || n !== (e.note || null)) setEntry(e, { qty: q, note: n });
 }
-function itemSheetSwap(itemId, entryId) { $('.sheet-wrap')?.remove(); itemSheet(itemId, entryId); $('.sheet-wrap').classList.add('open', 'instant'); }
+function itemSheetSwap(itemId, entryId) { const w = topWrap(); if (w) w._onClose = null; itemSheet(itemId, entryId, { instant: true }); }
 
-function listsSheet() {
+function listsSheet(opts) {
   const count = id => [...S.entries.values()].filter(e => e.list_id === id && e.status === 'needed').length;
   sheet(`<h2>${t().lists}</h2>
     <div class="lists">${S.lists.map(l => `<div class="lrow ${l.id === S.listId ? 'on' : ''}">
@@ -657,7 +685,7 @@ function listsSheet() {
     </div>`).join('')}</div>
     <form id="newListForm" class="row"><select id="nlEmoji">${['🛒', '🏪', '🥬', '💊', '🎉', '🏕️', '🏠', '📦', '🎁', '🍷'].map(x => `<option>${x}</option>`).join('')}</select>
       <input id="nlName" placeholder="${t().newList}"><button class="primary sm">＋</button></form>
-    <p class="muted center">${drawn('star', '', '#f7d257')} = ${t().isDefault}</p>`);
+    <p class="muted center">${drawn('star', '', '#f7d257')} = ${t().isDefault}</p>`, opts);
   $('#newListForm').addEventListener('submit', async ev => {
     ev.preventDefault(); const name = $('#nlName').value.trim(); if (!name) return;
     const l = { id: uid(), household_id: S.hid, name, emoji: $('#nlEmoji').value, is_default: false, created_at: new Date().toISOString() };
@@ -682,28 +710,33 @@ function menuSheet() {
     </div>`);
 }
 
-function exportText() {
+// grouped: list name + a heading per category; flat: just the items, in shopping order
+function exportText(flat = localStorage.getItem('exportFlat') === '1') {
   const list = S.lists.find(l => l.id === S.listId);
   const es = [...S.entries.values()].filter(e => e.list_id === S.listId && S.items.has(e.item_id));
   const line = e => { const it = S.items.get(e.item_id); return `• ${it.name}${e.qty ? ` ×${e.qty}` : ''}${e.note ? ` (${e.note})` : ''}`; };
+  const byName = (a, b) => S.items.get(a.item_id).name.localeCompare(S.items.get(b.item_id).name, S.lang);
+  const catOf = e => { const c = S.items.get(e.item_id).category; return CAT[c] ? c : 'other'; };
+  const groups = CATEGORIES.map(c => ({ c, es: es.filter(e => e.status === 'needed' && catOf(e) === c.id).sort(byName) })).filter(g => g.es.length);
+  const p = es.filter(e => e.status === 'pending').sort(byName);
+  if (flat) return [...groups.flatMap(g => g.es), ...p].map(e => line(e) + (e.status === 'pending' ? ' 🚚' : '')).join('\n');
   let out = `${list.emoji} ${list.name}\n`;
-  for (const c of CATEGORIES) {
-    const g = es.filter(e => e.status === 'needed' && S.items.get(e.item_id).category === c.id);
-    if (g.length) out += `\n${c.emoji} ${c[S.lang]}\n${g.map(line).join('\n')}\n`;
-  }
-  const p = es.filter(e => e.status === 'pending');
+  for (const g of groups) out += `\n${g.c.emoji} ${g.c[S.lang]}\n${g.es.map(line).join('\n')}\n`;
   if (p.length) out += `\n🚚 ${t().pending}\n${p.map(line).join('\n')}\n`;
   return out.trim();
 }
 function exportSheet() {
-  const txt = exportText();
-  sheet(`<h2>${drawn('clipboard')} ${t().export}</h2><textarea class="export" readonly>${esc(txt)}</textarea>
+  const flat = localStorage.getItem('exportFlat') === '1';
+  const el = sheet(`<h2>${drawn('clipboard')} ${t().export}</h2>
+    <div class="seg two" id="exportMode">${[0, 1].map(f => `<button class="${+flat === f ? 'on' : ''}" data-act="exportMode" data-v="${f}">${f ? t().exportFlat : t().exportGrouped}</button>`).join('')}</div>
+    <textarea class="export" readonly>${esc(exportText(flat))}</textarea>
     <div class="sheet-foot"><button class="primary" data-act="copyExport">${t().exportCopy}</button>${navigator.share ? `<button class="primary" data-act="shareExport">${t().exportShare}</button>` : ''}</div>`);
+  return el;
 }
-
 function knownSheet(q = '') {
-  const el = sheet(`<h2>${drawn('book')} ${t().known}</h2><input id="kq" placeholder="${t().search}" value="${esc(q)}"><div id="klist" class="klist"></div>`);
-  const draw = () => {
+  let draw;
+  const el = sheet(`<h2>${drawn('book')} ${t().known}</h2><input id="kq" placeholder="${t().search}" value="${esc(q)}"><div id="klist" class="klist"></div>`, { onReveal: () => draw() });
+  draw = () => {
     const n = stripNorm($('#kq', el).value);
     const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status !== 'done').map(e => e.item_id));
     const its = [...S.items.values()].filter(i => !n || i.norm.includes(n)).sort((a, b) => (CATEGORIES.findIndex(c => c.id === a.category) - CATEGORIES.findIndex(c => c.id === b.category)) || a.name.localeCompare(b.name, S.lang));
@@ -807,12 +840,12 @@ document.addEventListener('click', async ev => {
     case 'lists': listsSheet(); break;
     case 'menu': menuSheet(); break;
     case 'pickList': S.listId = id; S.filter.clear(); closeSheet(); render(); break;
-    case 'defList': { const l = S.lists.find(x => x.id === id); S.lists.forEach(x => { if (x !== l) x.is_default = false; }); change('lists', l, { is_default: true }); listsSheet(); $('.sheet-wrap').classList.add('instant'); break; }
+    case 'defList': { const l = S.lists.find(x => x.id === id); S.lists.forEach(x => { if (x !== l) x.is_default = false; }); change('lists', l, { is_default: true }); listsSheet({ instant: true }); break; }
     case 'renameList': {
       const row = b.closest('.lrow'); const l = S.lists.find(x => x.id === id);
       row.innerHTML = `<form class="row grow" data-rename="${id}"><input value="${esc(l.name)}"><button class="primary sm">✓</button></form>`;
       const f = row.querySelector('form'); f.querySelector('input').focus();
-      f.addEventListener('submit', async e2 => { e2.preventDefault(); const nm = f.querySelector('input').value.trim(); if (nm) { change('lists', l, { name: nm }); listsSheet(); $('.sheet-wrap').classList.add('instant'); render(); } });
+      f.addEventListener('submit', async e2 => { e2.preventDefault(); const nm = f.querySelector('input').value.trim(); if (nm) { change('lists', l, { name: nm }); listsSheet({ instant: true }); render(); } });
       break;
     }
     case 'delList': {
@@ -821,36 +854,46 @@ document.addEventListener('click', async ev => {
       S.lists = S.lists.filter(x => x.id !== id); [...S.entries.values()].forEach(e => { if (e.list_id === id) S.entries.delete(e.id); });
       if (l.is_default && S.lists[0]) change('lists', S.lists[0], { is_default: true });
       if (S.listId === id) S.listId = (S.lists.find(x => x.is_default) || S.lists[0]).id;
-      listsSheet(); $('.sheet-wrap').classList.add('instant'); render();
+      listsSheet({ instant: true }); render();
       remove('lists', [id]);
       break;
     }
-    case 'status': { const e = S.entries.get(sh.dataset.entry); savePending(); $('.sheet-wrap')._onClose = null; setEntry(e, { status: v }); itemSheetSwap(e.item_id, e.id); break; }
-    case 'cat': { const it = S.items.get(sh.dataset.item); savePending(); change('items', it, { category: v }); $('.sheet-wrap')._onClose = null; itemSheetSwap(it.id, sh.dataset.entry); render(); break; }
+    case 'status': { const e = S.entries.get(sh.dataset.entry); savePending(); topWrap()._onClose = null; setEntry(e, { status: v }); itemSheetSwap(e.item_id, e.id); break; }
+    case 'cat': { const it = S.items.get(sh.dataset.item); savePending(); change('items', it, { category: v }); topWrap()._onClose = null; itemSheetSwap(it.id, sh.dataset.entry); render(); break; }
     case 'label': { const it = S.items.get(sh.dataset.item); setLabels(it, [...new Set([...(it.labels || []), v])], sh.dataset.entry); render(); break; }
     case 'unlabel': { const it = S.items.get(sh.dataset.item); setLabels(it, (it.labels || []).filter(x => x !== v), sh.dataset.entry); render(); break; }
     case 'removeEntry': {
-      const e = S.entries.get(sh.dataset.entry); $('.sheet-wrap')._onClose = null; closeSheet();
+      const e = S.entries.get(sh.dataset.entry); topWrap()._onClose = null; closeSheet();
       removeWithUndo(e);
       break;
     }
     case 'forgetItem': {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().sure; return; }
-      const id = sh.dataset.item; $('.sheet-wrap')._onClose = null; closeSheet();
-      S.items.delete(id); [...S.entries.values()].forEach(x => { if (x.item_id === id) S.entries.delete(x.id); }); render();
+      const id = sh.dataset.item; topWrap()._onClose = null;
+      S.items.delete(id); [...S.entries.values()].forEach(x => { if (x.item_id === id) S.entries.delete(x.id); }); closeSheet(); render();
       remove('items', [id]);
       break;
     }
-    case 'addKnown': { const it = S.items.get(sh.dataset.item); closeSheet(); await addTexts([it.name]); break; }
+    case 'addKnown': { // back to known items, so more can be added
+      const it = S.items.get(sh.dataset.item);
+      const was = [...S.entries.values()].some(e => e.list_id === S.listId && e.item_id === it.id && e.status === 'needed');
+      closeSheet(); await addTexts([it.name], { quiet: true });
+      toast(was ? t().alreadyOn : t().addedOne(it.name)); topWrap()?._onReveal?.(); break;
+    }
     case 'closeSheet': closeSheet(); break;
     case 'knownItem': {
       const e = [...S.entries.values()].find(x => x.list_id === S.listId && x.item_id === id);
-      itemSheet(id, e?.id);
+      itemSheet(id, e?.id, { child: true });
       break;
     }
     case 'known': knownSheet(); break;
     case 'tour': startTour(); break;
     case 'export': exportSheet(); break;
+    case 'exportMode': {
+      localStorage.setItem('exportFlat', v);
+      sh.querySelectorAll('[data-act=exportMode]').forEach(x => x.classList.toggle('on', x === b));
+      $('.export', sh).value = exportText(v === '1'); break;
+    }
     case 'copyExport': await navigator.clipboard.writeText(exportText()); toast(t().copied); break;
     case 'shareExport': try { await navigator.share({ text: exportText() }); } catch {} break;
     case 'invite': {
@@ -865,17 +908,22 @@ document.addEventListener('click', async ev => {
     case 'signout': closeSheet(); forgetLocal(); await sb.auth.signOut(); localStorage.removeItem('hid'); location.reload(); break;
     case 'syncInfo': toast(S.outbox.length ? t().unsynced(S.outbox.length) : t().offline); wake(); break;
     case 'switchHH': closeSheet(); await loadHousehold(id); render(); break;
-    case 'newHH': closeSheet(); S.hid = null; S._creatingExtra = true; render(); break;
+    case 'newHH': { // a separate screen: back (button or gesture) returns to the current household
+      const prev = S.hid; leaveSheet(); S.hid = null; S.prevHid = prev;
+      swapLayer('screen', () => { if (!S.hid && S.prevHid) { S.hid = S.prevHid; S.prevHid = null; render(); } });
+      render(); break;
+    }
+    case 'backHH': closeTop(); break;
     case 'createHH': {
       const dn = $('#dname').value.trim(), hn = $('#hname').value.trim(); if (!dn || !hn) return shake(b);
       localStorage.setItem('displayName', dn); b.disabled = true;
-      try { const hid = await run(sb.rpc('create_household', { p_name: hn, p_display_name: dn, p_list_name: t().defaultList })); await loadHouseholds(); await loadHousehold(hid); render(); maybeAutoTour(); } catch { b.disabled = false; }
+      try { const hid = await run(sb.rpc('create_household', { p_name: hn, p_display_name: dn, p_list_name: t().defaultList })); await loadHouseholds(); await loadHousehold(hid); leaveScreen(); render(); maybeAutoTour(); } catch { b.disabled = false; }
       break;
     }
     case 'joinHH': {
       const dn = $('#dname').value.trim(), code = $('#jcode').value.trim(); if (!dn || !code) return shake(b);
       localStorage.setItem('displayName', dn); b.disabled = true;
-      try { const hid = await run(sb.rpc('join_household', { p_code: code, p_display_name: dn })); localStorage.removeItem('pendingJoin'); await loadHouseholds(); await loadHousehold(hid); render(); maybeAutoTour(); } catch { b.disabled = false; }
+      try { const hid = await run(sb.rpc('join_household', { p_code: code, p_display_name: dn })); localStorage.removeItem('pendingJoin'); await loadHouseholds(); await loadHousehold(hid); leaveScreen(); render(); maybeAutoTour(); } catch { b.disabled = false; }
       break;
     }
     case 'google': {
@@ -893,6 +941,7 @@ function clearEntries(pred) {
   const del = setTimeout(() => remove('entries', ids), 5000);
   toast(t().cleared(gone.length), { label: t().undo, fn: () => { clearTimeout(del); gone.forEach(e => S.entries.set(e.id, e)); render(); } });
 }
+function leaveScreen() { S.prevHid = null; if (layers.at(-1)?.kind === 'screen') closeTop(); }
 function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
 
 document.addEventListener('submit', async ev => {
@@ -905,7 +954,7 @@ function submitAdd() {
 }
 document.addEventListener('keydown', ev => {
   if (ev.target.id === 'addInput' && ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submitAdd(); }
-  if (ev.key === 'Escape') closeSheet();
+  if (ev.key === 'Escape' && layers.length) closeTop();
 });
 document.addEventListener('input', ev => {
   if (ev.target.id === 'addInput') { const el = ev.target; el.style.height = ''; el.style.height = Math.min(el.scrollHeight, 140) + 'px'; renderSuggest(); }
@@ -931,7 +980,9 @@ const TOUR = [
 ];
 const tourKey = () => 'tourDone-' + (S.user?.id || '');
 function startTour() {
-  closeSheet();
+  if (document.getElementById('tour')) return;
+  const fromSheet = layers.at(-1)?.kind === 'sheet';
+  leaveSheet();
   const steps = TOUR.filter(st => !st.optional || document.querySelector(st.sel));
   let i = 0;
   const wrap = document.createElement('div'); wrap.id = 'tour';
@@ -940,7 +991,9 @@ function startTour() {
     <button class="ghost" data-t="back">${t().tBack}</button><button class="primary sm" data-t="next"></button></div></div>`;
   document.body.appendChild(wrap);
   const spot = wrap.querySelector('.spot'), card = wrap.querySelector('.tcard');
-  const done = () => { localStorage.setItem(tourKey(), '1'); wrap.remove(); window.removeEventListener('resize', show); };
+  const end = () => { localStorage.setItem(tourKey(), '1'); wrap.remove(); window.removeEventListener('resize', show); };
+  (fromSheet ? swapLayer : pushLayer)('tour', end); // back button / swipe-back skips the tour
+  const done = () => { if (layers.at(-1)?.kind === 'tour') closeTop(); else end(); };
   function show() {
     const st = steps[i]; const el = st.sel && document.querySelector(st.sel);
     wrap.querySelector('.ttext').innerHTML = t()[st.k];
