@@ -379,3 +379,8 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 
 /* label filters live at the top of the scrolling list, under the add line, and scroll away with it */
 #scroller > .filters { border-bottom: 0; padding-top: 10px; padding-bottom: 2px; }
+
+/* the header, add line and label filters use the full width, over the checkbox column */
+.top { padding-inline-start: 14px; }
+.addbar { padding-inline-start: 12px; }
+#scroller > .filters { padding-inline-start: 14px; background: var(--paper); position: relative; z-index: 2; }
