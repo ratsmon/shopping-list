@@ -30,6 +30,14 @@ if (pendingJoin) {
   history.replaceState(null, '', location.pathname + location.hash);
 }
 
+function applyTheme() {
+  const th = localStorage.getItem('theme') || 'auto', root = document.documentElement;
+  if (th === 'auto') delete root.dataset.theme; else root.dataset.theme = th;
+  const dark = th === 'dark' || (th === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#1d2129' : '#f6f0e1');
+}
+applyTheme();
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 function applyLang() {
   document.documentElement.lang = S.lang;
   document.documentElement.dir = S.lang === 'he' ? 'rtl' : 'ltr';
@@ -198,10 +206,23 @@ async function onEntry(row, prev) {
   S.entries.set(row.id, row);
   if (row.updated_by && row.updated_by !== S.user.id && row.list_id === S.listId) {
     const it = S.items.get(row.item_id);
-    if (it && prev && prev.status !== 'done' && row.status === 'done') toast(t().ticked(memberName(row.updated_by), it.name));
-    else if (it && !prev) toast(t().addedBy(memberName(row.updated_by), it.name));
+    if (it && prev && prev.status !== 'done' && row.status === 'done') groupToast('ticked', row.updated_by, it.name);
+    else if (it && !prev) groupToast('addedBy', row.updated_by, it.name);
   }
   render();
+}
+
+// Several changes from the same person in a short burst (e.g. a pasted list) become one pop-up.
+const bursts = new Map();
+function groupToast(kind, who, name) {
+  const k = kind + who; let b = bursts.get(k);
+  if (!b) bursts.set(k, b = { names: [] });
+  b.names.push(name); clearTimeout(b.timer);
+  b.timer = setTimeout(() => {
+    bursts.delete(k);
+    const n = b.names.length, w = memberName(who);
+    toast(n === 1 ? t()[kind](w, b.names[0]) : t()[kind + 'Many'](w, n));
+  }, 900);
 }
 
 async function run(q) { const { data, error } = await q; if (error) { console.error(error); toast(t().error); throw error; } return data; }
@@ -504,6 +525,7 @@ function render() {
   const inp = $('#addInput'); inp.value = draft; if (focused) inp.focus();
   renderSuggest();
   queueSnap();
+  syncWakeLock();
 }
 function syncBadge() {
   const n = S.outbox.length, stuck = n && S.outbox[0].tries;
@@ -556,12 +578,23 @@ function flash(id) { requestAnimationFrame(() => { const el = document.querySele
 
 function renderSuggest() {
   const box = $('#suggest'); if (!box) return;
-  const q = stripNorm($('#addInput').value.split('\n').pop() || '');
-  if (!q) { box.innerHTML = ''; return; }
+  const inp = $('#addInput');
+  const q = stripNorm(inp.value.split('\n').pop() || '');
+  if (!q) { box.innerHTML = !inp.value.trim() && document.activeElement === inp ? buyAgain() : ''; return; }
   const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status === 'needed').map(e => e.item_id));
   const hits = [...S.items.values()].filter(i => !onList.has(i.id) && i.norm.includes(q) && i.norm !== q)
     .sort((a, b) => (a.norm.startsWith(q) ? 0 : 1) - (b.norm.startsWith(q) ? 0 : 1) || a.norm.length - b.norm.length).slice(0, 8);
   box.innerHTML = hits.map(i => `<button class="sug" data-act="sug" data-id="${i.id}">${emojiFor(i)} ${esc(i.name)}</button>`).join('');
+}
+
+// Items bought most often that aren't on this list now, shown when the add line is tapped and empty.
+function buyAgain() {
+  const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status !== 'done').map(e => e.item_id));
+  const doneNow = new Set([...S.entries.values()].filter(e => e.status === 'done').map(e => e.item_id));
+  const score = i => (i.buy_count || 0) + (i.buy_count == null && doneNow.has(i.id) ? 1 : 0);
+  const hits = [...S.items.values()].filter(i => !onList.has(i.id) && score(i) > 0)
+    .sort((a, b) => score(b) - score(a) || String(b.last_bought_at || '').localeCompare(String(a.last_bought_at || ''))).slice(0, 10);
+  return hits.length ? `<span class="again-lbl">${drawn('undo')} ${esc(t().buyAgain)}</span>` + hits.map(i => `<button class="sug again" data-act="sug" data-id="${i.id}">${emojiFor(i)} ${esc(i.name)}</button>`).join('') : '';
 }
 
 // ---------- login / onboarding ----------
@@ -635,6 +668,7 @@ function itemSheet(itemId, entryId, { child, instant } = {}) {
   const allLabels = [...new Set([...S.items.values()].flatMap(i => i.labels || []))].filter(l => !(it.labels || []).includes(l)).sort();
   const el = sheet(`
     <div class="sheet-head"><span class="em big">${emojiFor(it)}</span><input id="iname" class="title-input" value="${esc(it.name)}"></div>
+    ${lastBought(it)}
     ${e ? `<div class="seg">${['needed', 'pending', 'done'].map(s => `<button class="${e.status === s ? 'on' : ''}" data-act="status" data-v="${s}">${drawn(s)} ${{ needed: t().sNeeded, pending: t().sPending, done: t().sDone }[s]}</button>`).join('')}</div>
     <div class="row2"><label>${t().qty}<input id="iqty" value="${esc(e.qty || '')}" inputmode="decimal"></label>
       <label class="grow">${t().note}<input id="inote" value="${esc(e.note || '')}" placeholder="${t().notePh}"></label></div>` : ''}
@@ -660,6 +694,17 @@ function itemSheet(itemId, entryId, { child, instant } = {}) {
   });
   el.dataset.item = itemId; el.dataset.entry = entryId || '';
   $('#labelForm', el).addEventListener('submit', ev => { ev.preventDefault(); const v = $('#newLabel', el).value.trim(); if (v) setLabels(it, [...new Set([...(it.labels || []), v])], entryId); });
+}
+// "Last bought 3 Dec · Dana": from the item's purchase stamp, or the newest ticked entry if it has none yet.
+function lastBought(it) {
+  let at = it.last_bought_at, by = it.last_bought_by;
+  for (const e of S.entries.values()) if (e.item_id === it.id && e.status === 'done' && (!at || e.updated_at > at)) { at = e.updated_at; by = e.updated_by; }
+  if (!at) return '';
+  const d = new Date(at), day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const ago = Math.round((day(new Date()) - day(d)) / 864e5);
+  const when = ago <= 0 ? t().today : ago === 1 ? t().yesterday
+    : d.toLocaleDateString(S.lang === 'he' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+  return `<p class="lastbought">${drawn('basket')} ${esc(t().lastBought(when, by ? memberName(by) : ''))}</p>`;
 }
 function setLabels(it, labels, entryId) {
   change('items', it, { labels });
@@ -704,6 +749,7 @@ function menuSheet() {
       <button data-act="known">${drawn('book')} ${t().known}</button>
       <button data-act="tour">${drawn('compass')} ${t().tour}</button>
       <button data-act="lang">${drawn('globe')} ${t().language}</button>
+      <div class="theme-row">${drawn('moon')} <span>${t().theme}</span><div class="seg">${['auto', 'light', 'dark'].map(v => `<button class="${(localStorage.getItem('theme') || 'auto') === v ? 'on' : ''}" data-act="theme" data-v="${v}">${t()['theme' + v[0].toUpperCase() + v.slice(1)]}</button>`).join('')}</div></div>
       ${S.households.length > 1 ? S.households.filter(h => h.id !== S.hid).map(h => `<button data-act="switchHH" data-id="${h.id}">${drawn('swap')} ${esc(h.name)}</button>`).join('') : ''}
       <button data-act="newHH">${drawn('plus')} ${t().newHousehold}</button>
       <button data-act="signout" class="muted">${drawn('door')} ${t().signOut}</button>
@@ -744,6 +790,55 @@ function knownSheet(q = '') {
   };
   $('#kq', el).addEventListener('input', draw); draw();
 }
+
+// ---------- paste preview: check the parsed list before it's added ----------
+function pasteSheet(parts) {
+  const seen = new Set();
+  const rows = parts.map(raw => {
+    const { name, qty } = parseLine(raw); if (!name) return null;
+    const it = findItem(name);
+    const key = it ? it.id : dupKey(stripNorm(name));
+    const dup = seen.has(key); seen.add(key);
+    const on = it && [...S.entries.values()].some(e => e.list_id === S.listId && e.item_id === it.id && e.status === 'needed');
+    return { raw, name: it ? it.name : name, qty, cat: it ? it.category : guess(name).category, state: dup ? 'dup' : on ? 'on' : it ? 'known' : 'new', pick: !dup && !on };
+  }).filter(Boolean);
+  const el = sheet(`<h2>${drawn('clipboard')} ${esc(t().pasteTitle(rows.length))}</h2>
+    <div class="paste-rows">${rows.map((r, i) => `<label class="prow ${r.pick ? '' : 'off'}">
+      <input type="checkbox" data-i="${i}" ${r.pick ? 'checked' : ''}>${drawn(CAT[r.cat] ? r.cat : 'other')}
+      <span class="grow">${esc(r.name)}${r.qty ? ` <b class="qty">×${esc(r.qty)}</b>` : ''}</span>
+      ${r.state === 'known' ? '' : `<small class="ptag ${r.state}">${esc(t()[{ new: 'pasteNew', on: 'pasteOn', dup: 'pasteDup' }[r.state]])}</small>`}</label>`).join('')}</div>
+    <div class="sheet-foot"><button class="ghost" data-act="closeSheet">${t().cancel}</button><button class="primary" id="pasteGo"></button></div>`);
+  const go = $('#pasteGo', el);
+  const sync = () => { const n = rows.filter(r => r.pick).length; go.textContent = '＋ ' + t().pasteAdd(n); go.disabled = !n; };
+  el.addEventListener('change', ev => { const i = ev.target.dataset.i; if (i == null) return; rows[i].pick = ev.target.checked; ev.target.closest('.prow').classList.toggle('off', !ev.target.checked); sync(); });
+  go.addEventListener('click', () => { const pick = rows.filter(r => r.pick).map(r => r.raw); closeSheet(); if (pick.length) addTexts(pick); });
+  sync();
+}
+
+// ---------- "all done" ----------
+function celebrate() {
+  document.querySelector('.alldone')?.remove();
+  const el = document.createElement('div'); el.className = 'alldone';
+  const colors = ['#c8372d', '#f7d257', '#3d8b3d', '#3a72b8', '#a8357f', '#d0702a'];
+  const bits = Array.from({ length: 28 }, (_, i) => `<i style="--x:${Math.round(Math.random() * 100)}vw;--r:${Math.round(Math.random() * 720 - 360)}deg;--d:${(Math.random() * .5).toFixed(2)}s;--c:${colors[i % colors.length]}"></i>`).join('');
+  el.innerHTML = `${bits}<div class="ad-card"><div class="ad-big">🎉</div><b>${esc(t().allDone)}</b><small>${esc(t().allDoneSub)}</small></div>`;
+  el.addEventListener('click', () => el.remove());
+  document.body.appendChild(el); buzz([30, 60, 30]);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, 2400);
+}
+
+// ---------- keep the screen on while there's shopping left ----------
+let wakeLock = null, wakeBusy = false;
+async function syncWakeLock() {
+  if (!('wakeLock' in navigator) || wakeBusy) return;
+  const want = document.visibilityState === 'visible' && !!S.hid && [...S.entries.values()].some(e => e.list_id === S.listId && e.status === 'needed');
+  wakeBusy = true;
+  try {
+    if (want && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+    else if (!want && wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); }
+  } catch {} finally { wakeBusy = false; }
+}
+document.addEventListener('visibilitychange', syncWakeLock);
 
 // ---------- toast ----------
 let toastTimer;
@@ -807,10 +902,15 @@ function endSwipe(ev) {
 app.addEventListener('pointerup', endSwipe);
 app.addEventListener('pointercancel', endSwipe);
 app.addEventListener('scroll', () => clearTimeout(pressTimer), true);
+// Deletes are queued right away (so they stick even if the app is closed); undo puts the rows back.
 function removeWithUndo(e) {
-  S.entries.delete(e.id); render();
-  const del = setTimeout(() => remove('entries', [e.id]), 4500);
-  toast(t().removed, { label: t().undo, fn: () => { clearTimeout(del); S.entries.set(e.id, e); render(); flash(e.id); } });
+  S.entries.delete(e.id); render(); remove('entries', [e.id]);
+  toast(t().removed, { label: t().undo, fn: () => { restoreEntries([e]); flash(e.id); } });
+}
+function restoreEntries(es) {
+  const back = es.filter(e => !S.entries.has(e.id) && S.items.has(e.item_id) && S.lists.some(l => l.id === e.list_id));
+  back.forEach(e => S.entries.set(e.id, e)); render();
+  insert('entries', back);
 }
 app.addEventListener('contextmenu', ev => { if (ev.target.closest('.tile')) ev.preventDefault(); });
 
@@ -819,13 +919,17 @@ document.addEventListener('click', async ev => {
   const act = b.dataset.act, id = b.dataset.id, v = b.dataset.v;
   const sh = b.closest('.sheet');
   switch (act) {
+    case 'theme': localStorage.setItem('theme', v); applyTheme(); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); break;
     case 'tick': {
       if (pressed) { pressed = false; return; }
       const e = S.entries.get(id); if (!e) return;
       const next = e.status === 'done' ? 'needed' : 'done';
       buzz(next === 'done' ? 15 : 8);
       ev.stopPropagation(); b.closest('.tile')?.classList.add(next === 'done' ? 'ticking' : 'unticking');
-      setTimeout(() => setEntry(e, { status: next }), next === 'done' ? 260 : 120);
+      setTimeout(() => {
+        setEntry(e, { status: next });
+        if (next === 'done' && ![...S.entries.values()].some(x => x.list_id === e.list_id && x.status === 'needed' && S.items.has(x.item_id))) celebrate();
+      }, next === 'done' ? 260 : 120);
       break;
     }
     case 'edit': { if (pressed) { pressed = false; return; } ev.stopPropagation(); const e = S.entries.get(id); if (e) itemSheet(e.item_id, e.id); break; }
@@ -850,12 +954,24 @@ document.addEventListener('click', async ev => {
     }
     case 'delList': {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().sure; setTimeout(() => b.classList.remove('armed'), 3000); return; }
-      const l = S.lists.find(x => x.id === id);
-      S.lists = S.lists.filter(x => x.id !== id); [...S.entries.values()].forEach(e => { if (e.list_id === id) S.entries.delete(e.id); });
-      if (l.is_default && S.lists[0]) change('lists', S.lists[0], { is_default: true });
-      if (S.listId === id) S.listId = (S.lists.find(x => x.is_default) || S.lists[0]).id;
+      const l = S.lists.find(x => x.id === id), idx = S.lists.indexOf(l), wasCurrent = S.listId === id;
+      const gone = [...S.entries.values()].filter(e => e.list_id === id);
+      S.lists = S.lists.filter(x => x.id !== id); gone.forEach(e => S.entries.delete(e.id));
+      const heir = l.is_default ? S.lists[0] : null;
+      if (heir) change('lists', heir, { is_default: true });
+      if (wasCurrent) S.listId = (S.lists.find(x => x.is_default) || S.lists[0]).id;
       listsSheet({ instant: true }); render();
       remove('lists', [id]);
+      toast(t().listDeleted(l.name), { label: t().undo, fn: () => {
+        if (S.lists.some(x => x.id === id)) return;
+        if (heir) change('lists', heir, { is_default: false });
+        S.lists.splice(Math.min(idx, S.lists.length), 0, l);
+        insert('lists', [l]);
+        restoreEntries(gone);
+        if (wasCurrent) S.listId = id;
+        if ($('.sheet-wrap:not(.closing) .lists')) listsSheet({ instant: true });
+        render();
+      } });
       break;
     }
     case 'status': { const e = S.entries.get(sh.dataset.entry); savePending(); topWrap()._onClose = null; setEntry(e, { status: v }); itemSheetSwap(e.item_id, e.id); break; }
@@ -937,9 +1053,8 @@ function clearEntries(pred) {
   const gone = [...S.entries.values()].filter(e => e.list_id === S.listId && pred(e));
   if (!gone.length) return;
   gone.forEach(e => S.entries.delete(e.id)); render(); buzz(20);
-  const ids = gone.map(e => e.id);
-  const del = setTimeout(() => remove('entries', ids), 5000);
-  toast(t().cleared(gone.length), { label: t().undo, fn: () => { clearTimeout(del); gone.forEach(e => S.entries.set(e.id, e)); render(); } });
+  remove('entries', gone.map(e => e.id));
+  toast(t().cleared(gone.length), { label: t().undo, fn: () => restoreEntries(gone) });
 }
 function leaveScreen() { S.prevHid = null; if (layers.at(-1)?.kind === 'screen') closeTop(); }
 function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
@@ -950,7 +1065,8 @@ document.addEventListener('submit', async ev => {
 function submitAdd() {
   const inp = $('#addInput'); const txt = inp.value; if (!txt.trim()) return;
   inp.value = ''; inp.style.height = ''; renderSuggest();
-  addTexts(splitPasted(txt));
+  const parts = splitPasted(txt);
+  if (parts.length > 2) { inp.blur(); pasteSheet(parts); } else addTexts(parts);
 }
 document.addEventListener('keydown', ev => {
   if (ev.target.id === 'addInput' && ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submitAdd(); }
@@ -959,11 +1075,15 @@ document.addEventListener('keydown', ev => {
 document.addEventListener('input', ev => {
   if (ev.target.id === 'addInput') { const el = ev.target; el.style.height = ''; el.style.height = Math.min(el.scrollHeight, 140) + 'px'; renderSuggest(); }
 });
+document.addEventListener('focusin', ev => { if (ev.target.id === 'addInput') renderSuggest(); });
+document.addEventListener('focusout', ev => { if (ev.target.id === 'addInput') setTimeout(() => { if (document.activeElement?.id !== 'addInput') renderSuggest(); }, 150); });
+// tapping a suggestion keeps the keyboard open
+document.addEventListener('pointerdown', ev => { if (ev.target.closest('.sug')) ev.preventDefault(); });
 document.addEventListener('paste', ev => {
   if (ev.target.id !== 'addInput') return;
   const txt = ev.clipboardData?.getData('text') || '';
   const parts = splitPasted(txt);
-  if (parts.length > 1 && !ev.target.value.trim()) { ev.preventDefault(); addTexts(parts); }
+  if (parts.length > 1 && !ev.target.value.trim()) { ev.preventDefault(); ev.target.blur(); pasteSheet(parts); }
 });
 
 

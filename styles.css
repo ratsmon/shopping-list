@@ -275,3 +275,74 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 .sheet-wrap.under { visibility: hidden; pointer-events: none; }
 .hero { position: relative; }
 .back-top { position: absolute; top: calc(env(safe-area-inset-top) + 10px); inset-inline-start: 6px; width: 44px; height: 44px; font-size: 1.6rem; color: var(--ink); }
+
+/* ===== dark notepad (auto with the phone, or chosen in the menu) ===== */
+:root[data-theme=dark] {
+  --paper: #22262e; --paper2: #2b3039; --desk: #15181d;
+  --ink: #ebe4d2; --pencil: #a9a294; --muted: #8f897c;
+  --rule: #343d4b; --margin: #9a4943; --red: #ff8070; --hl: #5c5326;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) {
+    --paper: #22262e; --paper2: #2b3039; --desk: #15181d;
+    --ink: #ebe4d2; --pencil: #a9a294; --muted: #8f897c;
+    --rule: #343d4b; --margin: #9a4943; --red: #ff8070; --hl: #5c5326;
+    color-scheme: dark;
+  }
+}
+/* the few hard-coded colours, and icon inks that are too dark on dark paper */
+:root[data-theme=dark] .ic[style*="#23324d"], :root[data-theme=dark] .ic[style*="#4f5db0"] { color: var(--ink) !important; }
+:root[data-theme=dark] .ic { filter: brightness(1.35); }
+:root[data-theme=dark] .pending h3, :root[data-theme=dark] .tile.swiping:not(.from-left)::before { color: #a9a2f0; }
+:root[data-theme=dark] input:focus { background: rgba(255,242,168,.08); }
+:root[data-theme=dark] .tile:active { background: rgba(255,242,168,.08); }
+:root[data-theme=dark] #addInput::placeholder { color: #7d776b; }
+:root[data-theme=dark] .sheet-wrap.open, :root[data-theme=dark] #tour.nospot { background: rgba(0,0,0,.55); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) .ic[style*="#23324d"], :root:not([data-theme=light]) .ic[style*="#4f5db0"] { color: var(--ink) !important; }
+  :root:not([data-theme=light]) .ic { filter: brightness(1.35); }
+  :root:not([data-theme=light]) .pending h3, :root:not([data-theme=light]) .tile.swiping:not(.from-left)::before { color: #a9a2f0; }
+  :root:not([data-theme=light]) input:focus { background: rgba(255,242,168,.08); }
+  :root:not([data-theme=light]) .tile:active { background: rgba(255,242,168,.08); }
+  :root:not([data-theme=light]) #addInput::placeholder { color: #7d776b; }
+  :root:not([data-theme=light]) .sheet-wrap.open, :root:not([data-theme=light]) #tour.nospot { background: rgba(0,0,0,.55); }
+}
+.theme-row { display: flex; align-items: center; gap: 8px; min-height: var(--row); padding: 0 4px; font-size: 1.15rem; border-bottom: 1px solid var(--rule); }
+.theme-row > .ic { width: 1.35em; height: 1.35em; margin-inline-end: 4px; }
+.theme-row .seg { margin-inline-start: auto; gap: 4px; }
+.menu .theme-row .seg button { min-height: 0; padding: 4px 10px; font-size: .9rem; text-align: center; border: 1.5px solid var(--pencil); }
+.menu .theme-row .seg button.on { border-color: var(--ink); }
+
+/* buy again: chips under the empty add line */
+.again-lbl { white-space: nowrap; align-self: center; font-size: .85rem; color: var(--pencil); }
+.again-lbl .ic { width: 1em; height: 1em; vertical-align: -2px; }
+.sug.again { background: var(--paper2); border: 1.5px dashed var(--pencil); box-shadow: none; }
+
+/* last bought line in the item sheet */
+.lastbought { margin: -4px 0 0; font-size: .9rem; color: var(--pencil); }
+.lastbought .ic { width: 1.1em; height: 1.1em; vertical-align: -3px; }
+
+/* paste preview */
+.paste-rows { display: flex; flex-direction: column; max-height: 52dvh; overflow-y: auto; }
+.prow { display: flex !important; flex-direction: row !important; align-items: center; gap: 10px; min-height: 42px; padding: 2px 4px; border-bottom: 1px solid var(--rule); font-size: 1.1rem; color: var(--ink) !important; cursor: pointer; }
+.prow input { width: 20px; height: 20px; flex: none; accent-color: var(--red); }
+.prow .ic { width: 1.3rem; height: 1.3rem; flex: none; }
+.prow.off .grow { color: var(--pencil); text-decoration: line-through; text-decoration-color: var(--red); }
+.ptag { font-size: .75rem; padding: 0 6px; border: 1px solid var(--pencil); border-radius: 3px; color: var(--pencil); white-space: nowrap; }
+.ptag.new { color: var(--red); border-color: var(--red); }
+
+/* all done! */
+.alldone { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; overflow: hidden; background: rgba(40,30,10,.18); animation: fadein .2s; transition: opacity .4s; }
+.alldone.out { opacity: 0; }
+.alldone .ad-card { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 18px 30px 16px; background: var(--hl); color: var(--ink);
+  transform: rotate(-3deg); box-shadow: 3px 8px 20px rgba(0,0,0,.25); animation: adpop .45s cubic-bezier(.2,1.6,.4,1); }
+.alldone .ad-big { font-size: 3.4rem; line-height: 1.1; animation: bob 1.2s ease-in-out infinite; }
+.alldone b { font-family: var(--title); font-size: 2.6rem; line-height: 1; }
+.alldone small { font-size: .95rem; }
+.alldone i { position: absolute; top: -20px; left: var(--x); width: 9px; height: 14px; background: var(--c); border-radius: 2px;
+  animation: confetti 1.9s var(--d) cubic-bezier(.3,.6,.6,1) forwards; }
+@keyframes adpop { from { transform: scale(.3) rotate(-12deg); opacity: 0; } to { transform: scale(1) rotate(-3deg); opacity: 1; } }
+@keyframes confetti { to { transform: translate(calc(var(--r) / 12), 105vh) rotate(var(--r)); } }
+@keyframes fadein { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .alldone i { display: none; } .alldone .ad-card, .alldone .ad-big { animation: none; } }
