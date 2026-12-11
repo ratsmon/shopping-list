@@ -359,3 +359,15 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 .corow.dragging { z-index: 5; position: relative; background: var(--hl); box-shadow: 0 4px 12px rgba(0,0,0,.18); }
 /* waiting count on label filter pills */
 .pill .pcount { display: inline-grid; place-items: center; min-width: 1.3em; height: 1.3em; margin-inline-start: 2px; padding: 0 3px; border-radius: 9px; background: var(--red); color: var(--paper); font-size: .72rem; font-weight: 700; line-height: 1; }
+
+/* quantity stepper: − [qty] +, same underline height as the note field next to it */
+.row2 { align-items: flex-end; }
+.row2 label.qtyl { width: 132px; flex: none; }
+.stepper { display: flex; align-items: center; gap: 2px; border-bottom: 2px solid var(--pencil); }
+.stepper:focus-within { border-bottom-color: var(--ink); }
+.stepper input { border: 0; min-width: 0; flex: 1; text-align: center; padding: 8px 0; font-weight: 700; color: var(--red); }
+.stepper input:focus { background: transparent; }
+.stepper button { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid var(--ink); color: var(--ink); font-size: 1.2rem; line-height: 1; font-weight: 700; display: grid; place-items: center; padding: 0; }
+.stepper button.plus { background: var(--ink); color: var(--paper); }
+.stepper button:disabled { opacity: .3; }
+.stepper button:active { transform: scale(.9); }
