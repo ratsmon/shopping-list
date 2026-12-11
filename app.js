@@ -509,10 +509,6 @@ function render() {
         <button class="icon-btn" data-act="menu" aria-label="${t().menu}">${drawn('menu')}</button>
       </div>
     </header>
-    ${allLabels.length ? `<nav class="filters">
-      <button class="pill ${S.filter.size ? '' : 'on'}" data-act="filter" data-v="">${t().all}</button>
-      ${allLabels.map(l => `<button class="pill ${S.filter.has(l) ? 'on' : ''}" data-act="filter" data-v="${esc(l)}">${drawn('tag')} ${esc(l)}${waiting(l) ? ` <b class="pcount">${waiting(l)}</b>` : ''}</button>`).join('')}
-    </nav>` : ''}
     <div class="addbar">
       <form id="addForm" autocomplete="off">
         <textarea id="addInput" rows="1" placeholder="${esc(t().addPh)}" enterkeyhint="done"></textarea>
@@ -521,6 +517,10 @@ function render() {
       <div id="suggest" class="suggest"></div>
     </div>
     <main id="scroller">
+      ${allLabels.length ? `<nav class="filters">
+        <button class="pill ${S.filter.size ? '' : 'on'}" data-act="filter" data-v="">${t().all}</button>
+        ${allLabels.map(l => `<button class="pill ${S.filter.has(l) ? 'on' : ''}" data-act="filter" data-v="${esc(l)}">${drawn('tag')} ${esc(l)}${waiting(l) ? ` <b class="pcount">${waiting(l)}</b>` : ''}</button>`).join('')}
+      </nav>` : ''}
       ${!entries.length ? `<div class="empty"><div class="big">${drawn('basket')}</div><h2>${t().emptyTitle}</h2><p>${t().emptySub}</p></div>` : ''}
       ${groups.map(g => `<section class="cat" data-cat="${g.c.id}" style="--hue:${hue(g.c.id)}">
         <h3>${drawn(g.c.id)} ${esc(g.c[S.lang])} <small>${g.es.length}</small>${groups.length > 1 ? `<span class="sp"></span><span class="grip" aria-label="${esc(t().storeOrder)}">${drawn('grip')}</span>` : ''}</h3>
