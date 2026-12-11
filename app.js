@@ -679,7 +679,7 @@ function itemSheet(itemId, entryId, { child, instant } = {}) {
     <div class="sheet-head"><span class="em big">${emojiFor(it)}</span><input id="iname" class="title-input" value="${esc(it.name)}"></div>
     ${lastBought(it)}
     ${e ? `<div class="seg">${['needed', 'pending', 'done'].map(s => `<button class="${e.status === s ? 'on' : ''}" data-act="status" data-v="${s}">${drawn(s)} ${{ needed: t().sNeeded, pending: t().sPending, done: t().sDone }[s]}</button>`).join('')}</div>
-    <div class="row2"><label>${t().qty}<input id="iqty" value="${esc(e.qty || '')}" inputmode="decimal"></label>
+    <div class="row2"><label class="qtyl">${t().qty}<span class="stepper"><button type="button" class="minus" data-act="qtyStep" data-v="-1" aria-label="−" ${e.qty ? '' : 'disabled'}>−</button><input id="iqty" value="${esc(e.qty || '')}" inputmode="decimal"><button type="button" class="plus" data-act="qtyStep" data-v="1" aria-label="+">+</button></span></label>
       <label class="grow">${t().note}<input id="inote" value="${esc(e.note || '')}" placeholder="${t().notePh}"></label></div>` : ''}
     <label>${t().labels}</label>
     <div class="chips" id="ilabels">${(it.labels || []).map(l => `<button class="chip on" data-act="unlabel" data-v="${esc(l)}">${drawn('tag')} ${esc(l)} ✕</button>`).join('')}
@@ -993,6 +993,15 @@ document.addEventListener('click', async ev => {
   const act = b.dataset.act, id = b.dataset.id, v = b.dataset.v;
   const sh = b.closest('.sheet');
   switch (act) {
+    case 'qtyStep': {
+      ev.preventDefault(); // inside a <label>: don't focus the input (keeps the keyboard closed)
+      const inp = $('#iqty', sh), cur = inp.value.trim().replace(',', '.');
+      if (cur && !/^\d+(\.\d+)?$/.test(cur)) { shake(inp); break; } // free text like "500 גרם": leave it alone
+      const n = Math.round(((cur ? +cur : 1) + +v) * 100) / 100; // empty = 1
+      inp.value = n <= 1 ? '' : String(n);
+      $('.stepper .minus', sh).disabled = !inp.value;
+      buzz(8); break;
+    }
     case 'storeOrder': orderSheet(); break;
     case 'resetOrder': setCatOrder(null); orderSheet({ instant: true }); break;
     case 'theme': localStorage.setItem('theme', v); applyTheme(); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); break;
