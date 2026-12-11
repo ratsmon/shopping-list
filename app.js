@@ -37,6 +37,13 @@ function applyTheme() {
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#1d2129' : '#f6f0e1');
 }
 applyTheme();
+// per-device look: blank page instead of ruled notebook, and list text size
+function applyLook() {
+  const root = document.documentElement, paper = localStorage.getItem('paper'), fs = localStorage.getItem('fontSize');
+  if (paper === 'plain') root.dataset.paper = 'plain'; else delete root.dataset.paper;
+  if (fs && fs !== 'm') root.dataset.fs = fs; else delete root.dataset.fs;
+}
+applyLook();
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 function applyLang() {
   document.documentElement.lang = S.lang;
@@ -762,6 +769,8 @@ function menuSheet() {
       <button data-act="tour">${drawn('compass')} ${t().tour}</button>
       <button data-act="lang">${drawn('globe')} ${t().language}</button>
       <div class="theme-row">${drawn('moon')} <span>${t().theme}</span><div class="seg">${['auto', 'light', 'dark'].map(v => `<button class="${(localStorage.getItem('theme') || 'auto') === v ? 'on' : ''}" data-act="theme" data-v="${v}">${t()['theme' + v[0].toUpperCase() + v.slice(1)]}</button>`).join('')}</div></div>
+      <div class="theme-row">${drawn('page')} <span>${t().paper}</span><div class="seg two">${['lined', 'plain'].map(v => `<button class="${(localStorage.getItem('paper') || 'lined') === v ? 'on' : ''}" data-act="paper" data-v="${v}">${t()['paper' + v[0].toUpperCase() + v.slice(1)]}</button>`).join('')}</div></div>
+      <div class="theme-row">${drawn('textsize')} <span>${t().fontSize}</span><div class="seg four">${[['s', .8], ['m', 1], ['l', 1.2], ['xl', 1.4]].map(([v, z]) => `<button class="${(localStorage.getItem('fontSize') || 'm') === v ? 'on' : ''}" data-act="fontSize" data-v="${v}" aria-label="${t()['fs' + v.toUpperCase()]}"><span class="aa" style="font-size:${z}rem">${S.lang === 'he' ? 'א' : 'A'}</span></button>`).join('')}</div></div>
       ${S.households.length > 1 ? S.households.filter(h => h.id !== S.hid).map(h => `<button data-act="switchHH" data-id="${h.id}">${drawn('swap')} ${esc(h.name)}</button>`).join('') : ''}
       <button data-act="newHH">${drawn('plus')} ${t().newHousehold}</button>
       <button data-act="signout" class="muted">${drawn('door')} ${t().signOut}</button>
@@ -1011,6 +1020,7 @@ document.addEventListener('click', async ev => {
     case 'storeOrder': orderSheet(); break;
     case 'resetOrder': setCatOrder(null); orderSheet({ instant: true }); break;
     case 'theme': localStorage.setItem('theme', v); applyTheme(); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); break;
+    case 'paper': case 'fontSize': localStorage.setItem(act, v); applyLook(); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); buzz(8); break;
     case 'tick': {
       if (pressed) { pressed = false; return; }
       const e = S.entries.get(id); if (!e) return;
