@@ -401,3 +401,10 @@ html[data-paper="plain"] .cat h3 { align-items: center; padding-bottom: 0; margi
 .theme-row .seg.two { margin-bottom: 0; }
 .theme-row .seg.four { grid-template-columns: repeat(4, auto); }
 .seg .aa { font-family: var(--hand); font-weight: 700; line-height: 1; }
+
+/* Menu → Settings: look, page and text size fold under one row */
+.menu .settings-toggle { display: flex; align-items: center; gap: 8px; }
+.settings-toggle .chev { margin-inline-start: auto; font-size: .9rem; color: var(--pencil); transition: transform .2s; }
+.settings-toggle.open .chev { transform: rotate(180deg); }
+.settings-group { padding-inline-start: 14px; border-inline-start: 2px dashed var(--rule); margin-inline-start: 12px; animation: pop .2s; }
+.settings-group[hidden] { display: none; }
