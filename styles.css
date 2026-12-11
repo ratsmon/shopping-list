@@ -371,3 +371,8 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 .stepper button.plus { background: var(--ink); color: var(--paper); }
 .stepper button:disabled { opacity: .3; }
 .stepper button:active { transform: scale(.9); }
+
+/* sheet footers cover the sheet's bottom padding too, so no row peeks out underneath */
+.sheet-foot { bottom: calc(-16px - env(safe-area-inset-bottom)); margin-bottom: calc(-16px - env(safe-area-inset-bottom)); padding-bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 2; box-shadow: 0 -6px 8px -6px rgba(0,0,0,.15); }
+/* the category drag handle lines up with the rows' ⋯ edit buttons */
+.cat h3 .grip { width: 38px; margin-inline-end: -10px; }

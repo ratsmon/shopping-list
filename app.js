@@ -485,7 +485,9 @@ function render() {
   if (!S.hid) return renderOnboarding();
   const list = S.lists.find(l => l.id === S.listId);
   const entries = [...S.entries.values()].filter(e => e.list_id === S.listId && S.items.has(e.item_id));
-  const allLabels = [...new Set([...S.items.values()].flatMap(i => i.labels || []))].sort();
+  // filter pills only for labels that items still to buy on this list carry
+  const allLabels = [...new Set(entries.filter(e => e.status !== 'done').flatMap(e => S.items.get(e.item_id).labels || []))].sort();
+  for (const l of S.filter) if (!allLabels.includes(l)) S.filter.delete(l);
   const passes = e => !S.filter.size || (S.items.get(e.item_id).labels || []).some(l => S.filter.has(l));
   const vis = entries.filter(passes);
   const needed = vis.filter(e => e.status === 'needed'), pending = vis.filter(e => e.status === 'pending'), done = vis.filter(e => e.status === 'done');
