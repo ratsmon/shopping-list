@@ -36,9 +36,41 @@ export const INK = {
   disposables: '#8a7a5c', hygiene: '#c25aa8', pharm: '#c53d55', baby: '#e2787a', pets: '#7d6248', home: '#3f7b63', other: '#23324d',
 };
 
-export function drawn(id, cls = '') {
+// UI icons (status, swipe, menus): same pen, same file.
+Object.assign(P, {
+  truck: 'M2.6 6.8l10.6-.2.1 10.3-10.6.1zM13.3 9.6l3.9-.1 3 3.4v4l-6.9.1M15 11.2l2-.1 1.4 1.7M6.8 16.5a1.7 1.7 0 1 0 .1 0zM16.4 16.4a1.7 1.7 0 1 0 .1 0z',
+  check: 'M4.4 12.8c1.6 1.4 3 3 4.2 5 2.6-5.2 6.2-9.6 11-13.2',
+  trash: 'M4.6 6.6l14.8-.3M9.4 6.3l.6-2.5 4-.1.8 2.5M6.2 7.6l1.3 11.6c.1.8.8 1.4 1.6 1.4l5.9-.1c.8 0 1.5-.6 1.6-1.4l1.2-11.5M10.2 10.6l.3 7M13.9 10.5l-.3 7.1',
+  undo: 'M8.6 5.4L4.4 9.4l4.2 4M4.8 9.4c5.4-.4 10.4-.2 12.6 2.6 2.4 3 1 7.4-3.4 8',
+  tag: 'M3.8 4.4l7.6-.2 9 9.2c.5.5.5 1.3 0 1.8l-5.6 5.6c-.5.5-1.3.5-1.8 0l-9-8.9zM8 8.2h.1',
+  broom: 'M18.6 3.2l-6.2 8.8M12.6 11.2c-2.4-.8-5 .6-6 3L4 20.4c3 .8 6.4.4 8.8-1.6l1.6-4.4c.4-1.4-.4-2.8-1.8-3.2zM7.4 19.8l1.6-3.6M10.4 19.4l1.4-3.2',
+  basket: 'M3 10.2l18-.1-2 9c-.1.7-.8 1.2-1.5 1.2H6.5c-.7 0-1.4-.5-1.5-1.2zM7.4 10.1l3-6M16.6 10.1l-3-6M8.8 13.4l.5 4.4M12 13.4v4.4M15.2 13.4l-.5 4.4',
+  offline: 'M4 9.2c4.6-4 11.4-4 16 0M6.8 12.4c3-2.6 7.4-2.6 10.4 0M9.6 15.6c1.4-1.2 3.4-1.2 4.8 0M12 19.2h.1M4.6 4.2l14.8 15.6',
+  menu: 'M4.2 6.6c5.2-.3 10.4.2 15.6-.1M4 12.1c5.4.2 10.6-.2 16 0M4.3 17.6c5-.3 10.2.1 15.4-.2',
+  star: 'M12 3.4l2.6 5.4 5.8.7-4.3 4 1.2 5.8-5.3-2.9-5.2 3 1.1-5.8-4.3-4 5.8-.8z',
+  pencil: 'M15.6 4.6l3.8 3.8L8.8 19l-4.6.8.8-4.6zM13.6 6.6l3.8 3.8',
+  mail: 'M3.6 6.4l16.8-.2.1 11.6-16.8.2zM3.8 6.6l8.2 6.4 8.4-6.6',
+  clipboard: 'M8.6 5.4H5.6c-.6 0-1 .4-1 1v13.2c0 .6.4 1 1 1h12.8c.6 0 1-.4 1-1V6.4c0-.6-.4-1-1-1h-3M9 3.6l6-.1.1 3.2-6.1.1zM8 11h8M8 14.4h8M8 17.8h5',
+  book: 'M12 6.2C9.6 4.4 6.4 4 3.6 4.6v14c2.8-.6 6-.2 8.4 1.6 2.4-1.8 5.6-2.2 8.4-1.6v-14c-2.8-.6-6-.2-8.4 1.6zM12 6.2v14',
+  compass: 'M12 3.2c4.9-.1 8.8 3.8 8.8 8.7s-3.8 8.9-8.7 8.9-8.9-3.9-8.9-8.8 3.9-8.8 8.8-8.8zM15.6 8.4l-2 5.2-5.2 2 2-5.2z',
+  globe: 'M12 3.2c4.9-.1 8.8 3.8 8.8 8.7s-3.8 8.9-8.7 8.9-8.9-3.9-8.9-8.8 3.9-8.8 8.8-8.8zM3.4 12l17.2-.1M12 3.2c-2.8 2.4-4 5.4-4 8.8s1.2 6.4 4 8.8c2.8-2.4 4-5.4 4-8.8s-1.2-6.4-4-8.8z',
+  swap: 'M4.4 8.6l14.8-.1M15.6 5l3.6 3.5-3.6 3.6M19.6 15.4l-14.8.1M8.4 12l-3.6 3.5 3.6 3.6',
+  plus: 'M12 4.4c.1 5 0 10.2.1 15.2M4.4 12.1c5.1-.1 10.1.1 15.2-.1',
+  door: 'M6 20.4V4.6c0-.6.4-1 1-1h7.6c.6 0 1 .4 1 1v15.8M3.6 20.4l13.6-.1M12.4 12.2h.1M15.6 12.2h5M18.2 9.6l2.5 2.6-2.5 2.6',
+});
+Object.assign(INK, {
+  needed: '#23324d', pending: '#5b54a8', done: '#c8372d', truck: '#5b54a8', check: '#c8372d', trash: '#c8372d', undo: '#5b54a8',
+  tag: '#6f6a60', broom: '#c8372d', basket: '#b9822b', offline: '#23324d', menu: '#23324d', star: '#c4961c', pencil: '#6f6a60',
+  mail: '#c8372d', clipboard: '#3a72b8', book: '#3d8b3d', compass: '#d0702a', globe: '#1593a3', swap: '#7a48b0', plus: '#3f7b63', door: '#6f6a60',
+});
+P.needed = P.cart; P.pending = P.truck; P.done = P.check;
+
+// For CSS backgrounds (pseudo-elements can't hold inline SVG): a data: URL in the icon's ink.
+export const iconUrl = id => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='${P[id]}' fill='none' stroke='${INK[id] || INK.other}' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/></svg>`)}")`;
+
+export function drawn(id, cls = '', fill = 'none') {
   const d = P[id] || P.other;
-  return `<svg class="ic ${cls}" viewBox="0 0 24 24" style="color:${INK[id] || INK.other}" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return `<svg class="ic ${cls}" viewBox="0 0 24 24" style="color:${INK[id] || INK.other}" aria-hidden="true"><path d="${d}" fill="${fill}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
 // List emoji 🛒 (the default) shows the drawn cart; other picked emoji stay as they are.

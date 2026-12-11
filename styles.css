@@ -101,7 +101,7 @@ main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 
 /* pending = taped-on note */
 .pending h3 { color: #5b54a8; }
 .pending .tile .box { border-style: dashed; }
-.pending .tile .nm::after { content: '🚚'; font-size: .85rem; }
+.pending .tile .nm::after { content: ''; display: inline-block; width: 1.1rem; height: 1.1rem; margin-inline-start: 6px; vertical-align: -2px; background: var(--ic-truck) center / contain no-repeat; }
 .donesec h3 { color: var(--pencil); }
 .mini { font-family: var(--hand); font-size: .85rem; padding: 2px 10px; border: 1.5px solid var(--pencil); border-radius: 12px 4px 12px 4px; color: var(--pencil); background: var(--paper); }
 .mini.warn { color: var(--red); border-color: var(--red); }
@@ -216,10 +216,12 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 .tile > * { translate: var(--dx, 0px) 0; }
 .tile:not(.swiping) > * { transition: translate .2s ease; }
 .tile.swiping { background: rgba(200,55,45,calc(var(--p, 0) * .10)); }
-.tile.swiping::before { content: '🧽 ' attr(data-erase); position: absolute; top: 50%; transform: translateY(-50%);
+.tile.swiping::before { content: attr(data-erase); padding-inline-start: 28px; background: var(--ic-trash) no-repeat; background-size: 22px; background-position: right center; position: absolute; top: 50%; transform: translateY(-50%);
   color: var(--red); font-weight: 600; opacity: var(--p, 0); pointer-events: none; right: 16px; left: auto; }
 .tile.swiping.from-left::before { left: 16px; right: auto; }
-.tile.swiping:not(.from-left)::before { content: attr(data-pend); color: #5b54a8; }
+.tile.swiping:not(.from-left)::before { content: attr(data-pend); color: #5b54a8; background-image: var(--ic-truck); }
+.tile.pending.swiping:not(.from-left)::before { background-image: var(--ic-undo); }
+[dir=ltr] .tile.swiping::before { background-position: left center; }
 .tile.swiping:not(.from-left) { background: rgba(91,84,168,calc(var(--p, 0) * .12)); }
 .tile.swiping.erase-ready::before { font-size: 1.15rem; }
 .tile.erasing > * { transition: translate .18s ease-in, opacity .18s; opacity: 0; }
@@ -252,3 +254,17 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 /* hand-drawn pen icons (icons.js), same style as the clear-all trash can */
 .ic { display: inline-block; vertical-align: middle; }
 .em .ic.cart { width: 1.5em; height: 1.5em; transform: rotate(-4deg) translateY(.2em); }
+/* UI icons */
+.icon-btn[data-act=menu] .ic { width: 26px; height: 26px; }
+.offline .ic { width: 22px; height: 22px; }
+.empty .big .ic { width: 4.4rem; height: 4.4rem; }
+.cat.pending h3 > .ic, .cat.donesec h3 > .ic { width: 1.7rem; height: 1.7rem; flex: none; align-self: center; margin-top: 6px; transform: rotate(-4deg); }
+.pill .ic, .chip .ic { width: 1em; height: 1em; vertical-align: -2px; }
+.seg button .ic { width: 1.3rem; height: 1.3rem; vertical-align: -5px; }
+.danger .ic, .menu button .ic, .sheet h2 .ic { width: 1.35em; height: 1.35em; vertical-align: -4px; margin-inline-end: 4px; }
+.star .ic { width: 1.5rem; height: 1.5rem; }
+.lrow .mini .ic { width: 1.25rem; height: 1.25rem; }
+.logo .ic { width: 64px; height: 64px; }
+.mini .ic { width: 1.1em; height: 1.1em; vertical-align: -3px; }
+.mini { white-space: nowrap; }
+.lists + * .ic, p.muted .ic { width: 1.2em; height: 1.2em; vertical-align: -3px; }

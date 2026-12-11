@@ -2,7 +2,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { STR } from './i18n.js';
 import { CATEGORIES, CAT, guess, stripNorm, emojiFor } from './categories.js';
-import { drawn, listIcon } from './icons.js';
+import { drawn, listIcon, iconUrl } from './icons.js';
+for (const k of ['trash', 'truck', 'undo']) document.documentElement.style.setProperty('--ic-' + k, iconUrl(k));
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -473,12 +474,12 @@ function render() {
         <span id="sync">${syncBadge()}</span>
         <span class="count-badge" title="">${needed.length}</span>
         ${entries.length ? `<button class="icon-btn" data-act="clearAll" aria-label="${t().clearAll}" title="${t().clearAll}"><svg class="drawn" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3.5c8.8-.4 16.2 6.3 16.5 15.6.3 9.6-6.9 17.3-16.7 17.4C10.6 36.6 3.4 29.7 3.6 20.4 3.8 11 10.9 3.9 20 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M12.6 13.4l15.1-.3M17.4 12.9l.6-2.7 4.3-.1.8 2.6M14.2 14.3l1.6 14.4c.1.9.8 1.5 1.7 1.5l5.7-.1c.9 0 1.6-.7 1.7-1.6l1.2-14.3M18.4 17.6l.4 9M22.3 17.4l-.3 9.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` : ''}
-        <button class="icon-btn" data-act="menu" aria-label="${t().menu}">☰</button>
+        <button class="icon-btn" data-act="menu" aria-label="${t().menu}">${drawn('menu')}</button>
       </div>
     </header>
     ${allLabels.length ? `<nav class="filters">
       <button class="pill ${S.filter.size ? '' : 'on'}" data-act="filter" data-v="">${t().all}</button>
-      ${allLabels.map(l => `<button class="pill ${S.filter.has(l) ? 'on' : ''}" data-act="filter" data-v="${esc(l)}">🏷️ ${esc(l)}</button>`).join('')}
+      ${allLabels.map(l => `<button class="pill ${S.filter.has(l) ? 'on' : ''}" data-act="filter" data-v="${esc(l)}">${drawn('tag')} ${esc(l)}</button>`).join('')}
     </nav>` : ''}
     <div class="addbar">
       <form id="addForm" autocomplete="off">
@@ -488,14 +489,14 @@ function render() {
       <div id="suggest" class="suggest"></div>
     </div>
     <main id="scroller">
-      ${!entries.length ? `<div class="empty"><div class="big">🧺</div><h2>${t().emptyTitle}</h2><p>${t().emptySub}</p></div>` : ''}
+      ${!entries.length ? `<div class="empty"><div class="big">${drawn('basket')}</div><h2>${t().emptyTitle}</h2><p>${t().emptySub}</p></div>` : ''}
       ${groups.map(g => `<section class="cat" style="--hue:${hue(g.c.id)}">
         <h3>${drawn(g.c.id)} ${esc(g.c[S.lang])} <small>${g.es.length}</small></h3>
         <div class="rows">${g.es.map(tile).join('')}</div></section>`).join('')}
-      ${pending.length ? `<section class="cat pending"><h3>${t().pending} <small>${pending.length}</small></h3><div class="rows">${pending.sort(byName).map(tile).join('')}</div></section>` : ''}
-      ${done.length ? `<section class="cat donesec"><h3>${t().done} <small>${done.length}</small>
+      ${pending.length ? `<section class="cat pending"><h3>${drawn('truck')} ${t().pending} <small>${pending.length}</small></h3><div class="rows">${pending.sort(byName).map(tile).join('')}</div></section>` : ''}
+      ${done.length ? `<section class="cat donesec"><h3>${drawn('check')} ${t().done} <small>${done.length}</small>
           <span class="sp"></span><button class="mini" data-act="toggleDone">${S.showDone ? t().hideDone : t().showDone}</button>
-          <button class="mini warn" data-act="clearDone">${t().clearDone} 🧹</button></h3>
+          <button class="mini warn" data-act="clearDone">${drawn('broom')} ${t().clearDone}</button></h3>
         ${S.showDone ? `<div class="rows">${done.sort(byName).map(tile).join('')}</div>` : ''}</section>` : ''}
       <div class="spacer"></div>
     </main>`;
@@ -507,7 +508,7 @@ function render() {
 function syncBadge() {
   const n = S.outbox.length, stuck = n && S.outbox[0].tries;
   if (!S.offline && !stuck) return '';
-  return `<button class="offline" data-act="syncInfo" title="${esc(n ? t().unsynced(n) : t().offline)}">📡${n ? `<b>${n}</b>` : ''}</button>`;
+  return `<button class="offline" data-act="syncInfo" title="${esc(n ? t().unsynced(n) : t().offline)}">${drawn('offline')}${n ? `<b>${n}</b>` : ''}</button>`;
 }
 function renderSync() { const el = $('#sync'); if (el) el.innerHTML = syncBadge(); }
 
@@ -566,7 +567,7 @@ function renderSuggest() {
 // ---------- login / onboarding ----------
 function renderLogin() {
   app.innerHTML = `<div class="hero">
-    <div class="logo">🛒</div><h1>${t().appName}</h1><p class="sub">${t().tagline}</p>
+    <div class="logo">${drawn('cart')}</div><h1>${t().appName}</h1><p class="sub">${t().tagline}</p>
     <div class="card"><button class="google" data-act="google"><svg width="20" height="20" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>${t().google}</button>
       <p class="muted center small">${t().googleHint}</p></div>
     <button class="ghost" data-act="lang">${t().language}</button></div>`;
@@ -574,7 +575,7 @@ function renderLogin() {
 function renderOnboarding() {
   const code = localStorage.getItem('pendingJoin') || '';
   app.innerHTML = `<div class="hero">
-    <div class="logo">🏡</div><h1>${t().welcome}</h1>
+    <div class="logo">${drawn('home')}</div><h1>${t().welcome}</h1>
     <div class="card">
       <label>${t().yourName}</label><input id="dname" value="${esc(myName())}" placeholder="Roy / רועי">
     </div>
@@ -606,17 +607,17 @@ function itemSheet(itemId, entryId) {
   const allLabels = [...new Set([...S.items.values()].flatMap(i => i.labels || []))].filter(l => !(it.labels || []).includes(l)).sort();
   const el = sheet(`
     <div class="sheet-head"><span class="em big">${emojiFor(it)}</span><input id="iname" class="title-input" value="${esc(it.name)}"></div>
-    ${e ? `<div class="seg">${['needed', 'pending', 'done'].map(s => `<button class="${e.status === s ? 'on' : ''}" data-act="status" data-v="${s}">${{ needed: '🛒 ' + t().sNeeded, pending: '🚚 ' + t().sPending, done: '✅ ' + t().sDone }[s]}</button>`).join('')}</div>
+    ${e ? `<div class="seg">${['needed', 'pending', 'done'].map(s => `<button class="${e.status === s ? 'on' : ''}" data-act="status" data-v="${s}">${drawn(s)} ${{ needed: t().sNeeded, pending: t().sPending, done: t().sDone }[s]}</button>`).join('')}</div>
     <div class="row2"><label>${t().qty}<input id="iqty" value="${esc(e.qty || '')}" inputmode="decimal"></label>
       <label class="grow">${t().note}<input id="inote" value="${esc(e.note || '')}" placeholder="${t().notePh}"></label></div>` : ''}
     <label>${t().labels}</label>
-    <div class="chips" id="ilabels">${(it.labels || []).map(l => `<button class="chip on" data-act="unlabel" data-v="${esc(l)}">🏷️ ${esc(l)} ✕</button>`).join('')}
+    <div class="chips" id="ilabels">${(it.labels || []).map(l => `<button class="chip on" data-act="unlabel" data-v="${esc(l)}">${drawn('tag')} ${esc(l)} ✕</button>`).join('')}
       ${allLabels.map(l => `<button class="chip" data-act="label" data-v="${esc(l)}">+ ${esc(l)}</button>`).join('')}</div>
     <form id="labelForm" class="row"><input id="newLabel" placeholder="${t().labelPh}"><button class="primary sm">＋</button></form>
     <label>${t().category}</label>
     <div class="cats">${CATEGORIES.map(c => `<button class="catbtn ${it.category === c.id ? 'on' : ''}" data-act="cat" data-v="${c.id}">${drawn(c.id)}${esc(c[S.lang])}</button>`).join('')}</div>
     <div class="sheet-foot">
-      ${e ? `<button class="danger" data-act="removeEntry">🗑️ ${t().removeFromList}</button>` : `<button class="danger" data-act="forgetItem">🗑️ ${t().forget}</button><button class="primary" data-act="addKnown">＋ ${t().addToList}</button>`}
+      ${e ? `<button class="danger" data-act="removeEntry">${drawn('trash')} ${t().removeFromList}</button>` : `<button class="danger" data-act="forgetItem">${drawn('trash')} ${t().forget}</button><button class="primary" data-act="addKnown">＋ ${t().addToList}</button>`}
       <button class="primary" data-act="closeSheet">${t().close}</button>
     </div>`, {
     onClose: () => {
@@ -650,13 +651,13 @@ function listsSheet() {
   sheet(`<h2>${t().lists}</h2>
     <div class="lists">${S.lists.map(l => `<div class="lrow ${l.id === S.listId ? 'on' : ''}">
       <button class="lmain" data-act="pickList" data-id="${l.id}"><span class="em">${listIcon(l.emoji, esc)}</span><span class="grow">${esc(l.name)}</span><span class="cnt">${count(l.id)}</span></button>
-      <button class="star ${l.is_default ? 'on' : ''}" data-act="defList" data-id="${l.id}" title="${l.is_default ? t().isDefault : t().makeDefault}">${l.is_default ? '⭐' : '☆'}</button>
-      <button class="mini" data-act="renameList" data-id="${l.id}">✏️</button>
-      ${S.lists.length > 1 ? `<button class="mini warn" data-act="delList" data-id="${l.id}">🗑️</button>` : ''}
+      <button class="star ${l.is_default ? 'on' : ''}" data-act="defList" data-id="${l.id}" title="${l.is_default ? t().isDefault : t().makeDefault}">${drawn('star', '', l.is_default ? '#f7d257' : 'none')}</button>
+      <button class="mini" data-act="renameList" data-id="${l.id}">${drawn('pencil')}</button>
+      ${S.lists.length > 1 ? `<button class="mini warn" data-act="delList" data-id="${l.id}">${drawn('trash')}</button>` : ''}
     </div>`).join('')}</div>
     <form id="newListForm" class="row"><select id="nlEmoji">${['🛒', '🏪', '🥬', '💊', '🎉', '🏕️', '🏠', '📦', '🎁', '🍷'].map(x => `<option>${x}</option>`).join('')}</select>
       <input id="nlName" placeholder="${t().newList}"><button class="primary sm">＋</button></form>
-    <p class="muted center">⭐ = ${t().isDefault}</p>`);
+    <p class="muted center">${drawn('star', '', '#f7d257')} = ${t().isDefault}</p>`);
   $('#newListForm').addEventListener('submit', async ev => {
     ev.preventDefault(); const name = $('#nlName').value.trim(); if (!name) return;
     const l = { id: uid(), household_id: S.hid, name, emoji: $('#nlEmoji').value, is_default: false, created_at: new Date().toISOString() };
@@ -667,17 +668,17 @@ function listsSheet() {
 
 function menuSheet() {
   const hh = S.households.find(h => h.id === S.hid);
-  sheet(`<h2>🏡 ${esc(hh?.name)}</h2>
+  sheet(`<h2>${drawn('home')} ${esc(hh?.name)}</h2>
     <div class="members">${S.members.map(m => `<span class="avatar" title="${esc(m.display_name)}">${esc((m.display_name || '?').slice(0, 1))}</span><span class="mname">${esc(m.display_name || '?')}</span>`).join('')}</div>
     <div class="menu">
-      <button data-act="invite">💌 ${t().invite}</button>
-      <button data-act="export">📋 ${t().export}</button>
-      <button data-act="known">📚 ${t().known}</button>
-      <button data-act="tour">🧭 ${t().tour}</button>
-      <button data-act="lang">🌐 ${t().language}</button>
-      ${S.households.length > 1 ? S.households.filter(h => h.id !== S.hid).map(h => `<button data-act="switchHH" data-id="${h.id}">🔁 ${esc(h.name)}</button>`).join('') : ''}
-      <button data-act="newHH">➕ ${t().newHousehold}</button>
-      <button data-act="signout" class="muted">🚪 ${t().signOut}</button>
+      <button data-act="invite">${drawn('mail')} ${t().invite}</button>
+      <button data-act="export">${drawn('clipboard')} ${t().export}</button>
+      <button data-act="known">${drawn('book')} ${t().known}</button>
+      <button data-act="tour">${drawn('compass')} ${t().tour}</button>
+      <button data-act="lang">${drawn('globe')} ${t().language}</button>
+      ${S.households.length > 1 ? S.households.filter(h => h.id !== S.hid).map(h => `<button data-act="switchHH" data-id="${h.id}">${drawn('swap')} ${esc(h.name)}</button>`).join('') : ''}
+      <button data-act="newHH">${drawn('plus')} ${t().newHousehold}</button>
+      <button data-act="signout" class="muted">${drawn('door')} ${t().signOut}</button>
     </div>`);
 }
 
@@ -691,17 +692,17 @@ function exportText() {
     if (g.length) out += `\n${c.emoji} ${c[S.lang]}\n${g.map(line).join('\n')}\n`;
   }
   const p = es.filter(e => e.status === 'pending');
-  if (p.length) out += `\n${t().pending}\n${p.map(line).join('\n')}\n`;
+  if (p.length) out += `\n🚚 ${t().pending}\n${p.map(line).join('\n')}\n`;
   return out.trim();
 }
 function exportSheet() {
   const txt = exportText();
-  sheet(`<h2>📋 ${t().export}</h2><textarea class="export" readonly>${esc(txt)}</textarea>
+  sheet(`<h2>${drawn('clipboard')} ${t().export}</h2><textarea class="export" readonly>${esc(txt)}</textarea>
     <div class="sheet-foot"><button class="primary" data-act="copyExport">${t().exportCopy}</button>${navigator.share ? `<button class="primary" data-act="shareExport">${t().exportShare}</button>` : ''}</div>`);
 }
 
 function knownSheet(q = '') {
-  const el = sheet(`<h2>📚 ${t().known}</h2><input id="kq" placeholder="${t().search}" value="${esc(q)}"><div id="klist" class="klist"></div>`);
+  const el = sheet(`<h2>${drawn('book')} ${t().known}</h2><input id="kq" placeholder="${t().search}" value="${esc(q)}"><div id="klist" class="klist"></div>`);
   const draw = () => {
     const n = stripNorm($('#kq', el).value);
     const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status !== 'done').map(e => e.item_id));
