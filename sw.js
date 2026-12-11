@@ -1,6 +1,6 @@
 // App shell: served from cache first (instant start, works offline), refreshed in the background.
 // Bump V on every deploy so the new shell is precached and open pages reload once.
-const V = 'sl-v29';
+const V = 'sl-v30';
 const RT = 'sl-runtime'; // supabase-js from esm.sh + fonts; kept across versions
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'i18n.js', 'categories.js', 'icons.js', 'config.js', 'icon.svg', 'icon-192.png', 'apple-touch-icon.png', 'favicon-32.png', 'manifest.webmanifest'];
 const CDN = ['esm.sh', 'fonts.googleapis.com', 'fonts.gstatic.com'];

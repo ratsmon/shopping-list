@@ -768,9 +768,12 @@ function menuSheet() {
       <button data-act="storeOrder">${drawn('grip')} ${t().storeOrder}</button>
       <button data-act="tour">${drawn('compass')} ${t().tour}</button>
       <button data-act="lang">${drawn('globe')} ${t().language}</button>
+      <button class="settings-toggle${S.settingsOpen ? ' open' : ''}" data-act="settings" aria-expanded="${!!S.settingsOpen}">${drawn('sliders')} ${t().settings}<span class="chev">▾</span></button>
+      <div class="settings-group"${S.settingsOpen ? '' : ' hidden'}>
       <div class="theme-row">${drawn('moon')} <span>${t().theme}</span><div class="seg">${['auto', 'light', 'dark'].map(v => `<button class="${(localStorage.getItem('theme') || 'auto') === v ? 'on' : ''}" data-act="theme" data-v="${v}">${t()['theme' + v[0].toUpperCase() + v.slice(1)]}</button>`).join('')}</div></div>
       <div class="theme-row">${drawn('page')} <span>${t().paper}</span><div class="seg two">${['lined', 'plain'].map(v => `<button class="${(localStorage.getItem('paper') || 'lined') === v ? 'on' : ''}" data-act="paper" data-v="${v}">${t()['paper' + v[0].toUpperCase() + v.slice(1)]}</button>`).join('')}</div></div>
       <div class="theme-row">${drawn('textsize')} <span>${t().fontSize}</span><div class="seg four">${[['s', .8], ['m', 1], ['l', 1.2], ['xl', 1.4]].map(([v, z]) => `<button class="${(localStorage.getItem('fontSize') || 'm') === v ? 'on' : ''}" data-act="fontSize" data-v="${v}" aria-label="${t()['fs' + v.toUpperCase()]}"><span class="aa" style="font-size:${z}rem">${S.lang === 'he' ? 'א' : 'A'}</span></button>`).join('')}</div></div>
+      </div>
       ${S.households.length > 1 ? S.households.filter(h => h.id !== S.hid).map(h => `<button data-act="switchHH" data-id="${h.id}">${drawn('swap')} ${esc(h.name)}</button>`).join('') : ''}
       <button data-act="newHH">${drawn('plus')} ${t().newHousehold}</button>
       <button data-act="signout" class="muted">${drawn('door')} ${t().signOut}</button>
@@ -1020,6 +1023,7 @@ document.addEventListener('click', async ev => {
     case 'storeOrder': orderSheet(); break;
     case 'resetOrder': setCatOrder(null); orderSheet({ instant: true }); break;
     case 'theme': localStorage.setItem('theme', v); applyTheme(); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); break;
+    case 'settings': { S.settingsOpen = !S.settingsOpen; b.classList.toggle('open', S.settingsOpen); b.setAttribute('aria-expanded', S.settingsOpen); b.nextElementSibling.hidden = !S.settingsOpen; buzz(8); break; }
     case 'paper': case 'fontSize': localStorage.setItem(act, v); applyLook(); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); buzz(8); break;
     case 'tick': {
       if (pressed) { pressed = false; return; }
