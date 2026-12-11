@@ -591,7 +591,7 @@ function renderSuggest() {
   const box = $('#suggest'); if (!box) return;
   const inp = $('#addInput');
   const q = stripNorm(inp.value.split('\n').pop() || '');
-  if (!q) { box.innerHTML = !inp.value.trim() && document.activeElement === inp ? buyAgain() : ''; return; }
+  if (!q) { box.innerHTML = !inp.value.trim() && document.activeElement === inp && !S.hideAgain ? buyAgain() : ''; return; }
   const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status === 'needed').map(e => e.item_id));
   const hits = [...S.items.values()].filter(i => !onList.has(i.id) && i.norm.includes(q) && i.norm !== q)
     .sort((a, b) => (a.norm.startsWith(q) ? 0 : 1) - (b.norm.startsWith(q) ? 0 : 1) || a.norm.length - b.norm.length).slice(0, 8);
@@ -1031,7 +1031,7 @@ document.addEventListener('click', async ev => {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().clearAllQ; buzz(10); setTimeout(() => { if (b.isConnected) render(); }, 3000); return; }
       clearEntries(() => true); break;
     }
-    case 'sug': { const it = S.items.get(id); $('#addInput').value = ''; await addTexts([it.name]); $('#addInput').focus(); break; }
+    case 'sug': { if (b.classList.contains('again')) S.hideAgain = true; const it = S.items.get(id); $('#addInput').value = ''; await addTexts([it.name]); $('#addInput').focus(); break; }
     case 'lists': listsSheet(); break;
     case 'menu': menuSheet(); break;
     case 'pickList': S.listId = id; S.filter.clear(); closeSheet(); render(); break;
@@ -1169,7 +1169,10 @@ document.addEventListener('input', ev => {
 document.addEventListener('focusin', ev => { if (ev.target.id === 'addInput') renderSuggest(); });
 document.addEventListener('focusout', ev => { if (ev.target.id === 'addInput') setTimeout(() => { if (document.activeElement?.id !== 'addInput') renderSuggest(); }, 150); });
 // tapping a suggestion keeps the keyboard open
-document.addEventListener('pointerdown', ev => { if (ev.target.closest('.sug')) ev.preventDefault(); });
+document.addEventListener('pointerdown', ev => {
+  if (ev.target.closest('.sug')) ev.preventDefault();
+  if (ev.target.id === 'addInput' && S.hideAgain) { S.hideAgain = false; setTimeout(renderSuggest, 0); } // tapping the add line again brings the chips back
+});
 document.addEventListener('paste', ev => {
   if (ev.target.id !== 'addInput') return;
   const txt = ev.clipboardData?.getData('text') || '';
