@@ -89,7 +89,7 @@ function findItem(name) {
 
 // ---------- data ----------
 async function loadHouseholds() {
-  const { data, error } = await sb.from('household_members').select('household_id, display_name, households(id,name,invite_code)').eq('user_id', S.user.id);
+  const { data, error } = await sb.from('household_members').select('household_id, display_name, households(*)').eq('user_id', S.user.id);
   if (error) throw error;
   S.households = data.map(r => r.households).filter(Boolean);
 }
@@ -157,6 +157,11 @@ function subscribe() {
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'items' }, p => { if (S.items.delete(p.old.id)) render(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'lists', filter: f }, p => {
       if (p.new?.id) { const i = S.lists.findIndex(x => x.id === p.new.id); i >= 0 ? (S.lists[i] = p.new) : S.lists.push(p.new); if (p.new.is_default) S.lists.forEach(x => { if (x.id !== p.new.id) x.is_default = false; }); render(); }
+    })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'households', filter: `id=eq.${S.hid}` }, p => {
+      const h = S.households.find(x => x.id === p.new.id); if (!h || S.dragging) return;
+      const mine = S.outbox.some(o => o.t === 'households' && o.id === h.id); if (mine) return; // our own edit is still on its way
+      Object.assign(h, p.new); render();
     })
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'lists' }, p => {
       const i = S.lists.findIndex(x => x.id === p.old.id);
@@ -239,6 +244,7 @@ const COLS = {
   items: ['id', 'household_id', 'name', 'norm', 'category', 'labels'],
   entries: ['id', 'list_id', 'item_id', 'household_id', 'status', 'qty', 'note'],
   lists: ['id', 'household_id', 'name', 'emoji', 'is_default'],
+  households: ['id', 'name', 'cat_order'],
 };
 const OUTBOX = () => 'outbox-' + (S.user?.id || '');
 S.outbox = [];
@@ -418,6 +424,7 @@ function remapEntry(from, to) {
 // re-apply queued edits on top of freshly fetched server data, so nothing "jumps back"
 function overlayOutbox() {
   for (const o of S.outbox) {
+    if (o.t === 'households') { const h = S.households.find(x => x.id === o.id); if (h && o.k === 'upd') Object.assign(h, o.patch); continue; }
     if (o.t === 'lists') {
       if (o.k === 'ins') o.rows.forEach(r => { if (!S.lists.some(l => l.id === r.id)) S.lists.push({ ...r }); });
       if (o.k === 'upd') { const l = S.lists.find(x => x.id === o.id); if (l) Object.assign(l, o.patch); }
@@ -473,6 +480,7 @@ async function addTexts(texts, { quiet = false } = {}) {
 // ---------- rendering ----------
 const app = $('#app');
 function render() {
+  if (S.dragging) { S._missed = true; return; } // redraw once the drag ends
   if (!S.user) return renderLogin();
   if (!S.hid) return renderOnboarding();
   const list = S.lists.find(l => l.id === S.listId);
@@ -483,7 +491,8 @@ function render() {
   const needed = vis.filter(e => e.status === 'needed'), pending = vis.filter(e => e.status === 'pending'), done = vis.filter(e => e.status === 'done');
   const byName = (a, b) => S.items.get(a.item_id).name.localeCompare(S.items.get(b.item_id).name, S.lang);
   const catOf = e => { const c = S.items.get(e.item_id).category; return CAT[c] ? c : 'other'; };
-  const groups = CATEGORIES.map(c => ({ c, es: needed.filter(e => catOf(e) === c.id).sort(byName) })).filter(g => g.es.length);
+  const groups = catOrder().map(c => ({ c, es: needed.filter(e => catOf(e) === c.id).sort(byName) })).filter(g => g.es.length);
+  const waiting = l => entries.filter(e => e.status === 'needed' && (S.items.get(e.item_id).labels || []).includes(l)).length;
 
   const prevScroll = $('#scroller')?.scrollTop || 0;
   const focused = document.activeElement?.id === 'addInput';
@@ -500,7 +509,7 @@ function render() {
     </header>
     ${allLabels.length ? `<nav class="filters">
       <button class="pill ${S.filter.size ? '' : 'on'}" data-act="filter" data-v="">${t().all}</button>
-      ${allLabels.map(l => `<button class="pill ${S.filter.has(l) ? 'on' : ''}" data-act="filter" data-v="${esc(l)}">${drawn('tag')} ${esc(l)}</button>`).join('')}
+      ${allLabels.map(l => `<button class="pill ${S.filter.has(l) ? 'on' : ''}" data-act="filter" data-v="${esc(l)}">${drawn('tag')} ${esc(l)}${waiting(l) ? ` <b class="pcount">${waiting(l)}</b>` : ''}</button>`).join('')}
     </nav>` : ''}
     <div class="addbar">
       <form id="addForm" autocomplete="off">
@@ -511,8 +520,8 @@ function render() {
     </div>
     <main id="scroller">
       ${!entries.length ? `<div class="empty"><div class="big">${drawn('basket')}</div><h2>${t().emptyTitle}</h2><p>${t().emptySub}</p></div>` : ''}
-      ${groups.map(g => `<section class="cat" style="--hue:${hue(g.c.id)}">
-        <h3>${drawn(g.c.id)} ${esc(g.c[S.lang])} <small>${g.es.length}</small></h3>
+      ${groups.map(g => `<section class="cat" data-cat="${g.c.id}" style="--hue:${hue(g.c.id)}">
+        <h3>${drawn(g.c.id)} ${esc(g.c[S.lang])} <small>${g.es.length}</small>${groups.length > 1 ? `<span class="sp"></span><span class="grip" aria-label="${esc(t().storeOrder)}">${drawn('grip')}</span>` : ''}</h3>
         <div class="rows">${g.es.map(tile).join('')}</div></section>`).join('')}
       ${pending.length ? `<section class="cat pending"><h3>${drawn('truck')} ${t().pending} <small>${pending.length}</small></h3><div class="rows">${pending.sort(byName).map(tile).join('')}</div></section>` : ''}
       ${done.length ? `<section class="cat donesec"><h3>${drawn('check')} ${t().done} <small>${done.length}</small>
@@ -747,6 +756,7 @@ function menuSheet() {
       <button data-act="invite">${drawn('mail')} ${t().invite}</button>
       <button data-act="export">${drawn('clipboard')} ${t().export}</button>
       <button data-act="known">${drawn('book')} ${t().known}</button>
+      <button data-act="storeOrder">${drawn('grip')} ${t().storeOrder}</button>
       <button data-act="tour">${drawn('compass')} ${t().tour}</button>
       <button data-act="lang">${drawn('globe')} ${t().language}</button>
       <div class="theme-row">${drawn('moon')} <span>${t().theme}</span><div class="seg">${['auto', 'light', 'dark'].map(v => `<button class="${(localStorage.getItem('theme') || 'auto') === v ? 'on' : ''}" data-act="theme" data-v="${v}">${t()['theme' + v[0].toUpperCase() + v.slice(1)]}</button>`).join('')}</div></div>
@@ -763,7 +773,7 @@ function exportText(flat = localStorage.getItem('exportFlat') === '1') {
   const line = e => { const it = S.items.get(e.item_id); return `• ${it.name}${e.qty ? ` ×${e.qty}` : ''}${e.note ? ` (${e.note})` : ''}`; };
   const byName = (a, b) => S.items.get(a.item_id).name.localeCompare(S.items.get(b.item_id).name, S.lang);
   const catOf = e => { const c = S.items.get(e.item_id).category; return CAT[c] ? c : 'other'; };
-  const groups = CATEGORIES.map(c => ({ c, es: es.filter(e => e.status === 'needed' && catOf(e) === c.id).sort(byName) })).filter(g => g.es.length);
+  const groups = catOrder().map(c => ({ c, es: es.filter(e => e.status === 'needed' && catOf(e) === c.id).sort(byName) })).filter(g => g.es.length);
   const p = es.filter(e => e.status === 'pending').sort(byName);
   if (flat) return [...groups.flatMap(g => g.es), ...p].map(e => line(e) + (e.status === 'pending' ? ' 🚚' : '')).join('\n');
   let out = `${list.emoji} ${list.name}\n`;
@@ -785,10 +795,74 @@ function knownSheet(q = '') {
   draw = () => {
     const n = stripNorm($('#kq', el).value);
     const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status !== 'done').map(e => e.item_id));
-    const its = [...S.items.values()].filter(i => !n || i.norm.includes(n)).sort((a, b) => (CATEGORIES.findIndex(c => c.id === a.category) - CATEGORIES.findIndex(c => c.id === b.category)) || a.name.localeCompare(b.name, S.lang));
+    const its = [...S.items.values()].filter(i => !n || i.norm.includes(n)).sort((a, b) => (catRank(a.category) - catRank(b.category)) || a.name.localeCompare(b.name, S.lang));
     $('#klist', el).innerHTML = its.length ? its.map(i => `<button class="krow" data-act="knownItem" data-id="${i.id}"><span class="em">${emojiFor(i)}</span><span class="grow">${esc(i.name)} ${(i.labels || []).map(l => `<i class="tag">${esc(l)}</i>`).join('')}</span>${onList.has(i.id) ? `<small class="muted">${t().inList}</small>` : ''}</button>`).join('') : `<p class="muted center">${t().knownEmpty}</p>`;
   };
   $('#kq', el).addEventListener('input', draw); draw();
+}
+
+// ---------- store order: the household walks its store in its own category order ----------
+const curHH = () => S.households.find(h => h.id === S.hid);
+function catOrder() {
+  const ord = curHH()?.cat_order; if (!ord?.length) return CATEGORIES;
+  const rank = id => { const i = ord.indexOf(id); return i < 0 ? ord.length + CATEGORIES.findIndex(c => c.id === id) : i; };
+  return [...CATEGORIES].sort((a, b) => rank(a.id) - rank(b.id));
+}
+function catRank(id) { const i = catOrder().findIndex(c => c.id === id); return i < 0 ? 999 : i; }
+function setCatOrder(ids) {
+  const hh = curHH(); if (!hh) return;
+  change('households', hh, { cat_order: ids });
+  render();
+}
+// moved = the category dragged; visible = the order of the categories that were on screen after the drag
+function moveInOrder(moved, visible) {
+  const full = catOrder().map(c => c.id).filter(id => id !== moved);
+  const next = visible[visible.indexOf(moved) + 1];
+  if (next) full.splice(full.indexOf(next), 0, moved);
+  else { const prev = visible[visible.indexOf(moved) - 1]; full.splice(prev ? full.indexOf(prev) + 1 : 0, 0, moved); }
+  return full;
+}
+// Drag a block by its handle; the block moves through the DOM as it passes its neighbours' midpoints.
+function sortable(handle, ev, { block, siblings, scroller, done }) {
+  ev.preventDefault();
+  const el = handle.closest(block), parent = el.parentElement;
+  S.dragging = true; el.classList.add('dragging'); buzz(15);
+  let lastY = ev.clientY, raf = 0;
+  const step = () => {
+    const sc = scroller && $(scroller); if (sc) { const r = sc.getBoundingClientRect(); const v = lastY < r.top + 50 ? -8 : lastY > r.bottom - 50 ? 8 : 0; if (v) sc.scrollTop += v; }
+    const others = [...parent.querySelectorAll(siblings)].filter(x => x !== el);
+    const before = others.find(x => { const r = x.getBoundingClientRect(); return lastY < r.top + r.height / 2; });
+    if (before) { if (el.nextElementSibling !== before) { parent.insertBefore(el, before); buzz(5); } }
+    else { const last = others.at(-1); if (last && last.nextElementSibling !== el) { last.after(el); buzz(5); } }
+    raf = requestAnimationFrame(step);
+  };
+  raf = requestAnimationFrame(step);
+  const move = e => { lastY = e.clientY; };
+  const up = () => {
+    cancelAnimationFrame(raf); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+    el.classList.remove('dragging'); S.dragging = false;
+    if (S._missed) { S._missed = false; render(); }
+    done([...parent.querySelectorAll(siblings)].map(x => x.dataset.cat), el.dataset.cat);
+  };
+  // listen on window: moving the block through the DOM drops any pointer capture
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+}
+app.addEventListener('pointerdown', ev => {
+  const g = ev.target.closest('.cat[data-cat] .grip'); if (!g) return;
+  sortable(g, ev, { block: '.cat', siblings: '.cat[data-cat]', scroller: '#scroller', done: (vis, moved) => {
+    const before = catOrder().map(c => c.id);
+    const after = moveInOrder(moved, vis);
+    if (after.join() !== before.join()) { setCatOrder(after); toast(t().orderSaved); } else render();
+  } });
+});
+function orderSheet(opts) {
+  const el = sheet(`<h2>${drawn('grip')} ${t().storeOrder}</h2><p class="muted small">${t().storeOrderHint}</p>
+    <div class="corder">${catOrder().map(c => `<div class="corow" data-cat="${c.id}">${drawn(c.id)}<span class="grow">${esc(c[S.lang])}</span><span class="grip">${drawn('grip')}</span></div>`).join('')}</div>
+    <div class="sheet-foot"><button class="ghost" data-act="resetOrder">${t().resetOrder}</button><button class="primary" data-act="closeSheet">${t().close}</button></div>`, opts);
+  el.addEventListener('pointerdown', ev => {
+    const g = ev.target.closest('.corow .grip'); if (!g) return;
+    sortable(g, ev, { block: '.corow', siblings: '.corow', scroller: '.sheet-wrap:not(.closing):not(.under) .sheet', done: ids => { if (ids.join() !== catOrder().map(c => c.id).join()) setCatOrder(ids); } });
+  });
 }
 
 // ---------- paste preview: check the parsed list before it's added ----------
@@ -919,6 +993,8 @@ document.addEventListener('click', async ev => {
   const act = b.dataset.act, id = b.dataset.id, v = b.dataset.v;
   const sh = b.closest('.sheet');
   switch (act) {
+    case 'storeOrder': orderSheet(); break;
+    case 'resetOrder': setCatOrder(null); orderSheet({ instant: true }); break;
     case 'theme': localStorage.setItem('theme', v); applyTheme(); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); break;
     case 'tick': {
       if (pressed) { pressed = false; return; }

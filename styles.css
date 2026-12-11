@@ -346,3 +346,16 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 @keyframes confetti { to { transform: translate(calc(var(--r) / 12), 105vh) rotate(var(--r)); } }
 @keyframes fadein { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .alldone i { display: none; } .alldone .ad-card, .alldone .ad-big { animation: none; } }
+
+/* store order: drag handles on category headings and in the order sheet */
+.grip { display: inline-grid; place-items: center; width: 34px; height: 34px; margin-bottom: -4px; touch-action: none; cursor: grab; opacity: .55; }
+.grip .ic { width: 22px; height: 22px; }
+.cat h3 .sp { flex: 1; }
+.cat.dragging { position: relative; z-index: 5; background: var(--paper2); box-shadow: 0 6px 18px rgba(0,0,0,.18); transform: rotate(-.6deg); }
+.cat.dragging .grip, .corow.dragging .grip { opacity: 1; cursor: grabbing; }
+.corder { display: flex; flex-direction: column; }
+.corow { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 4px; border-bottom: 1px solid var(--rule); font-size: 1.1rem; background: var(--paper); }
+.corow > .ic { width: 1.4rem; height: 1.4rem; }
+.corow.dragging { z-index: 5; position: relative; background: var(--hl); box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+/* waiting count on label filter pills */
+.pill .pcount { display: inline-grid; place-items: center; min-width: 1.3em; height: 1.3em; margin-inline-start: 2px; padding: 0 3px; border-radius: 9px; background: var(--red); color: var(--paper); font-size: .72rem; font-weight: 700; line-height: 1; }
