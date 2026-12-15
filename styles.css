@@ -59,6 +59,11 @@ button { cursor: pointer; border: 0; background: none; }
 .filters::-webkit-scrollbar { display: none; }
 .pill { white-space: nowrap; padding: 2px 10px; border: 1.5px solid var(--pencil); border-radius: 4px 10px 4px 10px; font-size: .9rem; color: var(--pencil); background: var(--paper); }
 .pill.on { background: var(--hl); color: var(--ink); border-color: var(--ink); }
+/* hidden label: dashed red outline, struck-through name */
+.pill.off { border-style: dashed; border-color: var(--red); color: var(--red); }
+.pill.off .pl { text-decoration: line-through; text-decoration-thickness: 2px; }
+.pill.off .pcount { opacity: .45; }
+.pill .fmark { font-weight: 700; }
 
 /* ruled list area */
 main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 0 0 0;

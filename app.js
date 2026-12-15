@@ -18,7 +18,7 @@ const S = {
   households: [], hid: null, members: [],
   lists: [], listId: null,
   items: new Map(), entries: new Map(),
-  filter: new Set(), showDone: localStorage.getItem('showDone') !== '0',
+  filter: new Map(), showDone: localStorage.getItem('showDone') !== '0',
   channel: null,
 };
 const t = () => STR[S.lang];
@@ -494,8 +494,10 @@ function render() {
   const entries = [...S.entries.values()].filter(e => e.list_id === S.listId && S.items.has(e.item_id));
   // filter pills only for labels that items still to buy on this list carry
   const allLabels = [...new Set(entries.filter(e => e.status !== 'done').flatMap(e => S.items.get(e.item_id).labels || []))].sort();
-  for (const l of S.filter) if (!allLabels.includes(l)) S.filter.delete(l);
-  const passes = e => !S.filter.size || (S.items.get(e.item_id).labels || []).some(l => S.filter.has(l));
+  for (const l of [...S.filter.keys()]) if (!allLabels.includes(l)) S.filter.delete(l);
+  // each label filter is 'only' (show just items with it) or 'hide' (leave its items out)
+  const onlyF = [...S.filter].filter(([, m]) => m === 'only').map(([l]) => l), hideF = [...S.filter].filter(([, m]) => m === 'hide').map(([l]) => l);
+  const passes = e => { const ls = S.items.get(e.item_id).labels || []; return (!onlyF.length || ls.some(l => onlyF.includes(l))) && !ls.some(l => hideF.includes(l)); };
   const vis = entries.filter(passes);
   const needed = vis.filter(e => e.status === 'needed'), pending = vis.filter(e => e.status === 'pending'), done = vis.filter(e => e.status === 'done');
   const byName = (a, b) => S.items.get(a.item_id).name.localeCompare(S.items.get(b.item_id).name, S.lang);
@@ -526,7 +528,7 @@ function render() {
     <main id="scroller">
       ${allLabels.length ? `<nav class="filters">
         <button class="pill ${S.filter.size ? '' : 'on'}" data-act="filter" data-v="">${t().all}</button>
-        ${allLabels.map(l => `<button class="pill ${S.filter.has(l) ? 'on' : ''}" data-act="filter" data-v="${esc(l)}">${drawn('tag')} ${esc(l)}${waiting(l) ? ` <b class="pcount">${waiting(l)}</b>` : ''}</button>`).join('')}
+        ${allLabels.map(l => { const m = S.filter.get(l); return `<button class="pill ${m === 'only' ? 'on' : m === 'hide' ? 'off' : ''}" data-act="filter" data-v="${esc(l)}" title="${esc(m === 'only' ? t().filterOnly : m === 'hide' ? t().filterHide : t().filterTap)}">${m === 'only' ? '<span class="fmark">✓</span>' : m === 'hide' ? '<span class="fmark">✕</span>' : drawn('tag')} <span class="pl">${esc(l)}</span>${waiting(l) ? ` <b class="pcount">${waiting(l)}</b>` : ''}</button>`; }).join('')}
       </nav>` : ''}
       ${!entries.length ? `<div class="empty"><div class="big">${drawn('basket')}</div><h2>${t().emptyTitle}</h2><p>${t().emptySub}</p></div>` : ''}
       ${groups.map(g => `<section class="cat" data-cat="${g.c.id}" style="--hue:${hue(g.c.id)}">
@@ -1038,7 +1040,9 @@ document.addEventListener('click', async ev => {
       break;
     }
     case 'edit': { if (pressed) { pressed = false; return; } ev.stopPropagation(); const e = S.entries.get(id); if (e) itemSheet(e.item_id, e.id); break; }
-    case 'filter': if (!v) S.filter.clear(); else S.filter.has(v) ? S.filter.delete(v) : S.filter.add(v); render(); break;
+    case 'filter': { // tap cycles: only this label → hide this label → off
+      if (!v) S.filter.clear(); else { const m = S.filter.get(v); m === 'only' ? S.filter.set(v, 'hide') : m === 'hide' ? S.filter.delete(v) : S.filter.set(v, 'only'); }
+      render(); break; }
     case 'toggleDone': S.showDone = !S.showDone; localStorage.setItem('showDone', S.showDone ? '1' : '0'); render(); break;
     case 'clearDone': clearEntries(e => e.status === 'done'); break;
     case 'clearAll': {
