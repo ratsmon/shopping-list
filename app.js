@@ -123,6 +123,7 @@ async function mergeDuplicates() {
         const twin = [...S.entries.values()].find(x => x.list_id === e.list_id && x.item_id === win.id);
         if (twin) {
           if (twin.status === 'done' && e.status !== 'done') setEntry(twin, { status: e.status });
+          if (S.entryLabels && (e.labels || []).some(x => !(twin.labels || []).includes(x))) change('entries', twin, { labels: [...new Set([...(twin.labels || []), ...e.labels])] });
           S.entries.delete(e.id); remove('entries', [e.id]);
         } else change('entries', e, { item_id: win.id });
       }
@@ -136,13 +137,15 @@ async function mergeDuplicates() {
 }
 async function fetchData() {
   const hid = S.hid;
-  const [l, i, e, m] = await Promise.all([
+  const [l, i, e, m, probe] = await Promise.all([
     sb.from('lists').select('*').eq('household_id', hid).order('created_at'),
     sb.from('items').select('*').eq('household_id', hid),
     sb.from('entries').select('*').eq('household_id', hid),
     sb.from('household_members').select('user_id, display_name').eq('household_id', hid),
+    sb.from('entries').select('labels').limit(1),
   ]);
   for (const r of [l, i, e, m]) if (r.error) throw r.error;
+  setEntryLabels(!probe.error);
   if (hid !== S.hid) return;
   S.lists = l.data; S.members = m.data;
   S.items = new Map(i.data.map(x => [x.id, x]));
@@ -150,6 +153,13 @@ async function fetchData() {
   overlayOutbox();
   if (!S.lists.some(x => x.id === S.listId)) S.listId = (S.lists.find(x => x.is_default) || S.lists[0])?.id || null;
 }
+// Labels live on the item's row in each list (entries.labels), so one item can carry different labels
+// in different lists. Until the database has that column, fall back to the old per-item labels.
+S.entryLabels = localStorage.getItem('entryLabels') === '1';
+function setEntryLabels(on) { S.entryLabels = on; localStorage.setItem('entryLabels', on ? '1' : '0'); }
+function labelsOf(e) { return (S.entryLabels ? e.labels : S.items.get(e.item_id)?.labels) || []; }
+// every label used anywhere in the household, for suggestions
+function knownLabels() { return [...new Set(S.entryLabels ? [...S.entries.values()].flatMap(e => e.labels || []) : [...S.items.values()].flatMap(i => i.labels || []))]; }
 function memberName(id) { return S.members.find(m => m.user_id === id)?.display_name || t().someone; }
 
 function subscribe() {
@@ -249,7 +259,7 @@ async function run(q) { const { data, error } = await q; if (error) { console.er
 //  - an offline delete doesn't remove a row someone else touched after it.
 const COLS = {
   items: ['id', 'household_id', 'name', 'norm', 'category', 'labels'],
-  entries: ['id', 'list_id', 'item_id', 'household_id', 'status', 'qty', 'note'],
+  entries: ['id', 'list_id', 'item_id', 'household_id', 'status', 'qty', 'note', 'labels'],
   lists: ['id', 'household_id', 'name', 'emoji', 'is_default'],
   households: ['id', 'name', 'cat_order'],
 };
@@ -257,7 +267,7 @@ const OUTBOX = () => 'outbox-' + (S.user?.id || '');
 S.outbox = [];
 const saveOutbox = () => { try { localStorage.setItem(OUTBOX(), JSON.stringify(S.outbox.map(({ busy, ...o }) => o))); } catch {} };
 const loadOutbox = () => { try { S.outbox = JSON.parse(localStorage.getItem(OUTBOX()) || '[]'); } catch { S.outbox = []; } };
-const cols = (t, r) => Object.fromEntries(COLS[t].filter(k => k in r).map(k => [k, r[k] ?? null]));
+const cols = (t, r) => Object.fromEntries(COLS[t].filter(k => k in r && !(t === 'entries' && k === 'labels' && !S.entryLabels)).map(k => [k, r[k] ?? (k === 'labels' ? [] : null)]));
 const norm0 = v => (v === undefined || v === '' ? null : v);
 const same = (a, b) => JSON.stringify(norm0(a)) === JSON.stringify(norm0(b));
 const fresh = op => !op.off && !op.tries && Date.now() - op.at < 8000;
@@ -398,6 +408,7 @@ async function insertRows(op, rows) {
       if (ex.status !== 'needed' && row.status === 'needed' && !tickedAfter) patch.status = 'needed';
       if (row.qty && !same(row.qty, ex.qty) && !tickedAfter) patch.qty = row.qty;
       if (row.note && !ex.note) patch.note = row.note;
+      if ((row.labels || []).some(x => !(ex.labels || []).includes(x))) patch.labels = [...new Set([...(ex.labels || []), ...row.labels])];
       if (Object.keys(patch).length) ok(await sb.from('entries').update(patch).eq('id', ex.id));
     }
   }
@@ -493,17 +504,17 @@ function render() {
   const list = S.lists.find(l => l.id === S.listId);
   const entries = [...S.entries.values()].filter(e => e.list_id === S.listId && S.items.has(e.item_id));
   // filter pills only for labels that items still to buy on this list carry
-  const allLabels = [...new Set(entries.filter(e => e.status !== 'done').flatMap(e => S.items.get(e.item_id).labels || []))].sort();
+  const allLabels = [...new Set(entries.filter(e => e.status !== 'done').flatMap(labelsOf))].sort();
   for (const l of [...S.filter.keys()]) if (!allLabels.includes(l)) S.filter.delete(l);
   // each label filter is 'only' (show just items with it) or 'hide' (leave its items out)
   const onlyF = [...S.filter].filter(([, m]) => m === 'only').map(([l]) => l), hideF = [...S.filter].filter(([, m]) => m === 'hide').map(([l]) => l);
-  const passes = e => { const ls = S.items.get(e.item_id).labels || []; return (!onlyF.length || ls.some(l => onlyF.includes(l))) && !ls.some(l => hideF.includes(l)); };
+  const passes = e => { const ls = labelsOf(e); return (!onlyF.length || ls.some(l => onlyF.includes(l))) && !ls.some(l => hideF.includes(l)); };
   const vis = entries.filter(passes);
   const needed = vis.filter(e => e.status === 'needed'), pending = vis.filter(e => e.status === 'pending'), done = vis.filter(e => e.status === 'done');
   const byName = (a, b) => S.items.get(a.item_id).name.localeCompare(S.items.get(b.item_id).name, S.lang);
   const catOf = e => { const c = S.items.get(e.item_id).category; return CAT[c] ? c : 'other'; };
   const groups = catOrder().map(c => ({ c, es: needed.filter(e => catOf(e) === c.id).sort(byName) })).filter(g => g.es.length);
-  const waiting = l => entries.filter(e => e.status === 'needed' && (S.items.get(e.item_id).labels || []).includes(l)).length;
+  const waiting = l => entries.filter(e => e.status === 'needed' && labelsOf(e).includes(l)).length;
 
   const prevScroll = $('#scroller')?.scrollTop || 0;
   const focused = document.activeElement?.id === 'addInput';
@@ -589,7 +600,7 @@ function tile(e) {
     <button class="tickbtn" data-act="tick" data-id="${e.id}" aria-label="✓"><span class="box"></span></button>
     <span class="nm">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}
       ${e.note ? `<small class="note">${esc(e.note)}</small>` : ''}
-      ${(it.labels || []).length ? `<small class="lbls">${it.labels.map(l => `<i>${esc(l)}</i>`).join('')}</small>` : ''}</span>
+      ${labelsOf(e).length ? `<small class="lbls">${labelsOf(e).map(l => `<i>${esc(l)}</i>`).join('')}</small>` : ''}</span>
     ${who}
     <button class="dots" data-act="edit" data-id="${e.id}" aria-label="edit">⋯</button>
   </div>`;
@@ -685,17 +696,19 @@ function leaveSheet() { document.querySelectorAll('.sheet-wrap').forEach(w => di
 
 function itemSheet(itemId, entryId, { child, instant } = {}) {
   const it = S.items.get(itemId); const e = entryId ? S.entries.get(entryId) : null;
-  const allLabels = [...new Set([...S.items.values()].flatMap(i => i.labels || []))].filter(l => !(it.labels || []).includes(l)).sort();
+  const mine = e ? labelsOf(e) : it.labels || [];
+  const showLabels = e || !S.entryLabels; // labels belong to the item on a list
+  const allLabels = knownLabels().filter(l => !mine.includes(l)).sort();
   const el = sheet(`
     <div class="sheet-head"><span class="em big">${emojiFor(it)}</span><input id="iname" class="title-input" value="${esc(it.name)}"></div>
     ${lastBought(it)}
     ${e ? `<div class="seg">${['needed', 'pending', 'done'].map(s => `<button class="${e.status === s ? 'on' : ''}" data-act="status" data-v="${s}">${drawn(s)} ${{ needed: t().sNeeded, pending: t().sPending, done: t().sDone }[s]}</button>`).join('')}</div>
     <div class="row2"><label class="qtyl">${t().qty}<span class="stepper"><button type="button" class="minus" data-act="qtyStep" data-v="-1" aria-label="−" ${e.qty ? '' : 'disabled'}>−</button><input id="iqty" value="${esc(e.qty || '')}" inputmode="decimal"><button type="button" class="plus" data-act="qtyStep" data-v="1" aria-label="+">+</button></span></label>
       <label class="grow">${t().note}<input id="inote" value="${esc(e.note || '')}" placeholder="${t().notePh}"></label></div>` : ''}
-    <label>${t().labels}</label>
-    <div class="chips" id="ilabels">${(it.labels || []).map(l => `<button class="chip on" data-act="unlabel" data-v="${esc(l)}">${drawn('tag')} ${esc(l)} ✕</button>`).join('')}
+    ${showLabels ? `<label>${t().labels}</label>
+    <div class="chips" id="ilabels">${mine.map(l => `<button class="chip on" data-act="unlabel" data-v="${esc(l)}">${drawn('tag')} ${esc(l)} ✕</button>`).join('')}
       ${allLabels.map(l => `<button class="chip" data-act="label" data-v="${esc(l)}">+ ${esc(l)}</button>`).join('')}</div>
-    <form id="labelForm" class="row"><input id="newLabel" placeholder="${t().labelPh}"><button class="primary sm">＋</button></form>
+    <form id="labelForm" class="row"><input id="newLabel" placeholder="${t().labelPh}"><button class="primary sm">＋</button></form>` : ''}
     <label>${t().category}</label>
     <div class="cats">${CATEGORIES.map(c => `<button class="catbtn ${it.category === c.id ? 'on' : ''}" data-act="cat" data-v="${c.id}">${drawn(c.id)}${esc(c[S.lang])}</button>`).join('')}</div>
     <div class="sheet-foot">
@@ -713,7 +726,7 @@ function itemSheet(itemId, entryId, { child, instant } = {}) {
     }, child, instant,
   });
   el.dataset.item = itemId; el.dataset.entry = entryId || '';
-  $('#labelForm', el).addEventListener('submit', ev => { ev.preventDefault(); const v = $('#newLabel', el).value.trim(); if (v) setLabels(it, [...new Set([...(it.labels || []), v])], entryId); });
+  $('#labelForm', el)?.addEventListener('submit', ev => { ev.preventDefault(); const v = $('#newLabel', el).value.trim(); if (v) setLabels(it, [...new Set([...curLabels(it, entryId), v])], entryId); });
 }
 // "Last bought 3 Dec · Dana": from the item's purchase stamp, or the newest ticked entry if it has none yet.
 function lastBought(it) {
@@ -726,8 +739,10 @@ function lastBought(it) {
     : d.toLocaleDateString(S.lang === 'he' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
   return `<p class="lastbought">${drawn('basket')} ${esc(t().lastBought(when, by ? memberName(by) : ''))}</p>`;
 }
+function curLabels(it, entryId) { const e = entryId && S.entries.get(entryId); return e ? labelsOf(e) : it.labels || []; }
 function setLabels(it, labels, entryId) {
-  change('items', it, { labels });
+  const e = entryId && S.entries.get(entryId);
+  if (S.entryLabels && e) change('entries', e, { labels }); else change('items', it, { labels });
   const w = topWrap(); w._onClose = null; // avoid double-save; re-open fresh
   savePending(); itemSheetSwap(it.id, entryId);
 }
@@ -810,9 +825,11 @@ function knownSheet(q = '') {
   const el = sheet(`<h2>${drawn('book')} ${t().known}</h2><input id="kq" placeholder="${t().search}" value="${esc(q)}"><div id="klist" class="klist"></div>`, { onReveal: () => draw() });
   draw = () => {
     const n = stripNorm($('#kq', el).value);
-    const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status !== 'done').map(e => e.item_id));
+    const here = [...S.entries.values()].filter(e => e.list_id === S.listId);
+    const onList = new Set(here.filter(e => e.status !== 'done').map(e => e.item_id));
+    const lbl = i => { const e = here.find(x => x.item_id === i.id); return e ? labelsOf(e) : S.entryLabels ? [] : i.labels || []; };
     const its = [...S.items.values()].filter(i => !n || i.norm.includes(n)).sort((a, b) => (catRank(a.category) - catRank(b.category)) || a.name.localeCompare(b.name, S.lang));
-    $('#klist', el).innerHTML = its.length ? its.map(i => `<button class="krow" data-act="knownItem" data-id="${i.id}"><span class="em">${emojiFor(i)}</span><span class="grow">${esc(i.name)} ${(i.labels || []).map(l => `<i class="tag">${esc(l)}</i>`).join('')}</span>${onList.has(i.id) ? `<small class="muted">${t().inList}</small>` : ''}</button>`).join('') : `<p class="muted center">${t().knownEmpty}</p>`;
+    $('#klist', el).innerHTML = its.length ? its.map(i => `<button class="krow" data-act="knownItem" data-id="${i.id}"><span class="em">${emojiFor(i)}</span><span class="grow">${esc(i.name)} ${lbl(i).map(l => `<i class="tag">${esc(l)}</i>`).join('')}</span>${onList.has(i.id) ? `<small class="muted">${t().inList}</small>` : ''}</button>`).join('') : `<p class="muted center">${t().knownEmpty}</p>`;
   };
   $('#kq', el).addEventListener('input', draw); draw();
 }
@@ -1085,8 +1102,8 @@ document.addEventListener('click', async ev => {
     }
     case 'status': { const e = S.entries.get(sh.dataset.entry); savePending(); topWrap()._onClose = null; setEntry(e, { status: v }); itemSheetSwap(e.item_id, e.id); break; }
     case 'cat': { const it = S.items.get(sh.dataset.item); savePending(); change('items', it, { category: v }); topWrap()._onClose = null; itemSheetSwap(it.id, sh.dataset.entry); render(); break; }
-    case 'label': { const it = S.items.get(sh.dataset.item); setLabels(it, [...new Set([...(it.labels || []), v])], sh.dataset.entry); render(); break; }
-    case 'unlabel': { const it = S.items.get(sh.dataset.item); setLabels(it, (it.labels || []).filter(x => x !== v), sh.dataset.entry); render(); break; }
+    case 'label': { const it = S.items.get(sh.dataset.item); setLabels(it, [...new Set([...curLabels(it, sh.dataset.entry), v])], sh.dataset.entry); render(); break; }
+    case 'unlabel': { const it = S.items.get(sh.dataset.item); setLabels(it, curLabels(it, sh.dataset.entry).filter(x => x !== v), sh.dataset.entry); render(); break; }
     case 'removeEntry': {
       const e = S.entries.get(sh.dataset.entry); topWrap()._onClose = null; closeSheet();
       removeWithUndo(e);
