@@ -1220,32 +1220,75 @@ document.addEventListener('paste', ev => {
 const TOUR = [
   { sel: null, k: 'tWelcome' },
   { sel: '#addInput', k: 'tAdd' },
+  { sel: '#addInput', k: 'tAgain' },
   { sel: '.tile .tickbtn', k: 'tTick' },
-  { sel: '.tile', k: 'tSwipe' },
+  { sel: '.tile', k: 'tSwipe', demo: 'swipe' },
+  { sel: '.tile', k: 'tEdit' },
+  { sel: '.filters', k: 'tFilters', demo: 'filter' },
+  { sel: '.cat .grip', k: 'tOrder' },
   { sel: '.list-pill', k: 'tLists' },
-  { sel: '.filters', k: 'tFilters', optional: true },
   { sel: '[data-act=clearAll]', k: 'tClear', optional: true },
   { sel: '[data-act=menu]', k: 'tMenu' },
+  { sel: null, k: 'tOffline' },
 ];
+// Small animated mock-ups shown inside a tour card, so gestures are seen, not just read about.
+const DEMO_ITEMS = () => S.lang === 'he'
+  ? [['חלב', ''], ['עגבניות', 'שוק'], ['מלפפונים', 'שוק'], ['סוללות', 'אמזון']]
+  : [['Milk', ''], ['Tomatoes', 'Market'], ['Cucumbers', 'Market'], ['Batteries', 'Amazon']];
+function tourDemo(kind) {
+  const tt = t(), [first] = DEMO_ITEMS();
+  if (kind === 'swipe') return `<div class="demo dswipe"><div class="drow" dir="ltr">
+      <span class="dbg derase">${esc(tt.erase)}</span><span class="dbg dpend">${esc(tt.pend)}</span>
+      <div class="dfg" dir="${S.lang === 'he' ? 'rtl' : 'ltr'}"><span class="dbox"></span><span>${esc(first[0])}</span><span class="dfinger">👆</span></div>
+    </div><div class="dcap"><span class="c1">${tt.tSwipeR}</span><span class="c2">${tt.tSwipeL}</span></div></div>`;
+  if (kind === 'filter') {
+    const its = DEMO_ITEMS(), lbl = its[1][1];
+    return `<div class="demo dfilter" data-lbl="${esc(lbl)}">
+      <div class="dpills"><span class="pill dall on">${esc(tt.all)}</span><span class="pill dlbl">${drawn('tag')} <span class="pl">${esc(lbl)}</span></span><span class="pill">${drawn('tag')} <span class="pl">${esc(its[3][1])}</span></span></div>
+      <div class="dlist">${its.map(([n, l]) => `<div class="ditem" data-l="${esc(l)}"><span class="dbox"></span>${esc(n)}${l ? ` <i>${esc(l)}</i>` : ''}</div>`).join('')}</div>
+      <div class="dcap"></div></div>`;
+  }
+  return '';
+}
+function runFilterDemo(box) {
+  const pill = box.querySelector('.dlbl'), all = box.querySelector('.dall'), cap = box.querySelector('.dcap'), lbl = box.dataset.lbl;
+  const caps = [t().tFiltOnly(lbl), t().tFiltHide(lbl), t().tFiltOff];
+  let st = 0;
+  const step = () => {
+    st = (st + 1) % 3; // 1 only · 2 hide · 0 off
+    pill.classList.remove('tap'); void pill.offsetWidth; pill.classList.add('tap');
+    pill.classList.toggle('on', st === 1); pill.classList.toggle('off', st === 2); all.classList.toggle('on', st === 0);
+    pill.firstElementChild.outerHTML = st === 1 ? '<span class="fmark">✓</span>' : st === 2 ? '<span class="fmark">✕</span>' : drawn('tag');
+    box.querySelectorAll('.ditem').forEach(d => d.classList.toggle('gone', st === 1 ? d.dataset.l !== lbl : st === 2 ? d.dataset.l === lbl : false));
+    cap.innerHTML = caps[(st + 2) % 3];
+  };
+  cap.innerHTML = t().tFiltStart;
+  return setInterval(step, 1900);
+}
 const tourKey = () => 'tourDone-' + (S.user?.id || '');
 function startTour() {
   if (document.getElementById('tour')) return;
   const fromSheet = layers.at(-1)?.kind === 'sheet';
   leaveSheet();
   const steps = TOUR.filter(st => !st.optional || document.querySelector(st.sel));
-  let i = 0;
+  let i = 0, timer = 0;
   const wrap = document.createElement('div'); wrap.id = 'tour';
-  wrap.innerHTML = `<div class="spot"></div><div class="tcard" role="dialog"><p class="ttext"></p>
+  wrap.innerHTML = `<div class="spot"></div><div class="tcard" role="dialog"><p class="ttext"></p><div class="tdemo"></div>
     <div class="tbtns"><button class="ghost" data-t="skip">${t().tSkip}</button><span class="tdots"></span>
     <button class="ghost" data-t="back">${t().tBack}</button><button class="primary sm" data-t="next"></button></div></div>`;
   document.body.appendChild(wrap);
   const spot = wrap.querySelector('.spot'), card = wrap.querySelector('.tcard');
-  const end = () => { localStorage.setItem(tourKey(), '1'); wrap.remove(); window.removeEventListener('resize', show); };
+  const end = () => { clearInterval(timer); localStorage.setItem(tourKey(), '1'); wrap.remove(); window.removeEventListener('resize', show); };
   (fromSheet ? swapLayer : pushLayer)('tour', end); // back button / swipe-back skips the tour
   const done = () => { if (layers.at(-1)?.kind === 'tour') closeTop(); else end(); };
   function show() {
     const st = steps[i]; const el = st.sel && document.querySelector(st.sel);
     wrap.querySelector('.ttext').innerHTML = t()[st.k];
+    const demo = wrap.querySelector('.tdemo');
+    if (demo.dataset.k !== st.k) { // don't restart the animation on resize
+      clearInterval(timer); demo.dataset.k = st.k; demo.innerHTML = st.demo ? tourDemo(st.demo) : '';
+      if (st.demo === 'filter') timer = runFilterDemo(demo.firstElementChild);
+    }
     wrap.querySelector('[data-t=next]').textContent = i === steps.length - 1 ? t().tDone : t().tNext;
     wrap.querySelector('[data-t=back]').style.visibility = i ? 'visible' : 'hidden';
     wrap.querySelector('.tdots').textContent = `${i + 1}/${steps.length}`;
