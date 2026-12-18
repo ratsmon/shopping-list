@@ -258,43 +258,27 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 #tour .tdots { flex: 1; text-align: center; color: var(--pencil); font-size: .85rem; }
 .icon-btn.armed[data-act=clearAll] { color: #fff; transform: none; padding: 0 12px; }
 #tour.nospot { background: rgba(40,30,10,.55); }
-/* tour demos: little animated mock-ups inside the tour card */
-#tour .tdemo:empty { display: none; }
-#tour .tdemo { margin: -2px 0 10px; }
-.demo { background: var(--paper); color: var(--ink); border-radius: 4px; padding: 8px; box-shadow: inset 0 0 0 1px var(--rule); font-size: .95rem; }
-.demo .dbox { display: inline-block; width: 15px; height: 15px; border: 2px solid var(--ink); border-radius: 3px 5px 3px 4px; flex: none; vertical-align: -2px; margin-inline-end: 8px; }
-.demo .dcap { display: flex; flex-direction: column; gap: 2px; margin-top: 7px; font-size: .9rem; color: var(--pencil); min-height: 1.3em; }
-.dswipe .drow { position: relative; height: 48px; overflow: hidden; border-radius: 3px; }
-.dswipe .dbg { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 8px 0 36px; font-weight: 600; font-size: .85rem; white-space: nowrap; opacity: 0; background-repeat: no-repeat; background-size: 20px; }
-.dswipe .derase { color: var(--red); background-color: rgba(200,55,45,.12); background-image: var(--ic-trash); background-position: 8px center; animation: d-erase 6s infinite; }
-.dswipe .dpend { color: #5b54a8; background-color: rgba(91,84,168,.14); background-image: var(--ic-truck); background-position: calc(100% - 8px) center; justify-content: flex-end; padding: 0 36px 0 8px; animation: d-pend 6s infinite; }
-.dswipe .dfg { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 12px; justify-content: center; background: var(--paper); border-bottom: 1px solid var(--rule); font-size: 1.05rem; animation: d-slide 6s infinite ease-in-out; }
-.dswipe .dfinger { position: absolute; left: calc(50% - .6rem); top: 22px; font-size: 1.3rem; line-height: 1; pointer-events: none; animation: d-finger 6s infinite; }
-.dswipe .dcap span { transition: color .2s; }
-.dswipe .c1 { animation: d-c1 6s infinite; }
-.dswipe .c2 { animation: d-c2 6s infinite; }
-@keyframes d-slide { 0%, 8% { translate: 0 0; } 24%, 36% { translate: 38% 0; } 46%, 56% { translate: 0 0; } 72%, 84% { translate: -38% 0; } 94%, 100% { translate: 0 0; } }
-@keyframes d-erase { 0%, 9% { opacity: 0; } 14%, 40% { opacity: 1; } 46%, 100% { opacity: 0; } }
-@keyframes d-pend { 0%, 57% { opacity: 0; } 62%, 88% { opacity: 1; } 94%, 100% { opacity: 0; } }
-@keyframes d-finger { 0%, 4% { opacity: 0; } 8%, 24% { opacity: 1; } 30%, 52% { opacity: 0; } 56%, 72% { opacity: 1; } 78%, 100% { opacity: 0; } }
-@keyframes d-c1 { 0%, 9%, 46%, 100% { color: var(--pencil); font-weight: 400; } 14%, 40% { color: var(--red); font-weight: 600; } }
-@keyframes d-c2 { 0%, 57%, 94%, 100% { color: var(--pencil); font-weight: 400; } 62%, 88% { color: #5b54a8; font-weight: 600; } }
-.dfilter .dpills { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 6px; }
-.dfilter .pill { font-size: .82rem; }
-.dfilter .pill.tap { animation: d-tap .35s ease-out; }
-@keyframes d-tap { 40% { transform: scale(.9); } 100% { transform: none; } }
-.dfilter .ditem { display: flex; align-items: center; gap: 6px; height: 28px; overflow: hidden; border-bottom: 1px solid var(--rule); transition: height .3s ease, opacity .3s ease; }
-.dfilter .ditem i { font-style: normal; font-size: .72rem; padding: 0 6px; border: 1px solid var(--pencil); border-radius: 3px; color: var(--pencil); }
-.dfilter .ditem.gone { height: 0; opacity: 0; border-bottom-width: 0; }
-.dfilter .dcap { display: block; color: var(--ink); }
-@media (prefers-reduced-motion: reduce) { .dswipe * { animation-duration: 12s !important; } }
+/* tour: a finger shows where to tap or swipe on the sample list */
+#tour .tsub { margin: -4px 0 10px; font-size: .98rem; }
+#tour .tsub:empty { display: none; }
+.tfinger { position: absolute; z-index: 3; font-size: 1.5rem; line-height: 1; pointer-events: none; filter: drop-shadow(0 2px 2px rgba(0,0,0,.25)); }
+.tile .tfinger.mid { inset-inline-start: 46%; bottom: -6px; }
+.tile .tfinger.box { inset-inline-start: 14px; bottom: -10px; animation: tap 1.4s ease-in-out infinite; }
+.pill { position: relative; }
+.pill .tfinger.pill { inset-inline-start: 30%; top: 60%; animation: tap .6s ease-out 1; }
+.pill.tapped { animation: tapPill .35s ease-out; }
+@keyframes tap { 0%, 100% { transform: translateY(0); } 45% { transform: translateY(-5px) scale(.92); } }
+@keyframes tapPill { 40% { transform: scale(.9); } 100% { transform: none; } }
+.grip.wiggle { animation: wiggle 1s ease-in-out infinite; display: inline-block; }
+@keyframes wiggle { 0%, 100% { transform: translateY(0); } 25% { transform: translateY(-4px); } 75% { transform: translateY(4px); } }
 
 /* hand-drawn pen icons (icons.js), same style as the clear-all trash can */
 .ic { display: inline-block; vertical-align: middle; }
 .em .ic.cart { width: 1.5em; height: 1.5em; transform: rotate(-4deg) translateY(.2em); }
 /* UI icons */
 .icon-btn[data-act=menu] .ic { width: 26px; height: 26px; }
-.offline .ic { width: 22px; height: 22px; }
+.offline { color: var(--ink); }
+.offline .drawn { width: 36px; height: 36px; display: block; }
 .empty .big .ic { width: 4.4rem; height: 4.4rem; }
 .cat.pending h3 > .ic, .cat.donesec h3 > .ic { width: 1.7rem; height: 1.7rem; flex: none; align-self: center; margin-top: 6px; transform: rotate(-4deg); }
 .pill .ic, .chip .ic { width: 1em; height: 1em; vertical-align: -2px; }
@@ -443,3 +427,5 @@ html[data-paper="plain"] .cat h3 { align-items: center; padding-bottom: 0; margi
 .settings-toggle.open .chev { transform: rotate(180deg); }
 .settings-group { padding-inline-start: 14px; border-inline-start: 2px dashed var(--rule); margin-inline-start: 12px; animation: pop .2s; }
 .settings-group[hidden] { display: none; }
+/* sheets the tour opens sit lower, so its card fits above them */
+#tour ~ .sheet-wrap .sheet { max-height: 64dvh; }

@@ -109,6 +109,7 @@ async function loadHousehold(hid) {
 }
 // Fold duplicate known items (plural/singular, word order) into one, moving their list entries.
 async function mergeDuplicates() {
+  if (S.demo) return;
   const groups = new Map();
   for (const it of S.items.values()) { const k = dupKey(it.norm); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); }
   const entriesOf = id => [...S.entries.values()].filter(e => e.item_id === id);
@@ -147,6 +148,7 @@ async function fetchData() {
   for (const r of [l, i, e, m]) if (r.error) throw r.error;
   setEntryLabels(!probe.error);
   if (hid !== S.hid) return;
+  if (S.demo) { S._demoMissed = true; return; } // the tour is showing its sample list: fetch again when it ends
   S.lists = l.data; S.members = m.data;
   S.items = new Map(i.data.map(x => [x.id, x]));
   S.entries = new Map(e.data.map(x => [x.id, x]));
@@ -203,7 +205,7 @@ function onStatus(ch, status) {
     if (S.channel?.state !== 'joined') { setOffline(true); subscribe(); }
   }, 6000);
 }
-async function refresh() { if (!S.hid || !S.authed) return; try { await flush(); await fetchData(); render(); await mergeDuplicates(); } catch (e) { console.warn('refresh failed', e); } }
+async function refresh() { if (S.demo) { S._demoMissed = true; return; } if (!S.hid || !S.authed) return; try { await flush(); await fetchData(); render(); await mergeDuplicates(); } catch (e) { console.warn('refresh failed', e); } }
 function wake() {
   if (!S.authed) { if (S.user && navigator.onLine !== false) reauth(); return; }
   flush();
@@ -273,6 +275,7 @@ const same = (a, b) => JSON.stringify(norm0(a)) === JSON.stringify(norm0(b));
 const fresh = op => !op.off && !op.tries && Date.now() - op.at < 8000;
 
 function enqueue(op) {
+  if (S.demo) return; // the tour's sample list never reaches the server
   op.at = Date.now(); op.tries = 0; op.qid = uid();
   op.off = navigator.onLine === false || !!S.offline || !S.authed; // made while offline: merge carefully on replay
   const idle = S.outbox.filter(o => !o.busy);
@@ -558,10 +561,12 @@ function render() {
   queueSnap();
   syncWakeLock();
 }
+// hand-drawn in a circle, like the clear-all trash can
+const OFFLINE_SVG = `<svg class="drawn" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3.5c8.8-.4 16.2 6.3 16.5 15.6.3 9.6-6.9 17.3-16.7 17.4C10.6 36.6 3.4 29.7 3.6 20.4 3.8 11 10.9 3.9 20 3.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M10.8 17.6c5.3-4.5 13.1-4.6 18.4-.1M13.9 21.2c3.5-2.9 8.7-3 12.2 0M17.1 24.7c1.7-1.4 4.1-1.4 5.8 0M20 28.4h.1M12.4 11.2l15.4 17.9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 function syncBadge() {
-  const n = S.outbox.length, stuck = n && S.outbox[0].tries;
-  if (!S.offline && !stuck) return '';
-  return `<button class="offline" data-act="syncInfo" title="${esc(n ? t().unsynced(n) : t().offline)}">${drawn('offline')}${n ? `<b>${n}</b>` : ''}</button>`;
+  const n = S.demo ? (S.demoOffline ? 2 : 0) : S.outbox.length, stuck = n && (S.demo || S.outbox[0].tries);
+  if (S.demo ? !S.demoOffline : !S.offline && !stuck) return '';
+  return `<button class="offline" data-act="syncInfo" title="${esc(n ? t().unsynced(n) : t().offline)}">${OFFLINE_SVG}${n ? `<b>${n}</b>` : ''}</button>`;
 }
 function renderSync() { const el = $('#sync'); if (el) el.innerHTML = syncBadge(); }
 
@@ -571,7 +576,7 @@ const SNAP = id => 'snap-' + id;
 let snapTimer;
 function queueSnap() { clearTimeout(snapTimer); snapTimer = setTimeout(saveSnap, 300); }
 function saveSnap() {
-  if (!S.user || !S.hid) return;
+  if (!S.user || !S.hid || S.demo) return;
   try {
     localStorage.setItem('lastUser', S.user.id);
     localStorage.setItem(SNAP(S.user.id), JSON.stringify({ hid: S.hid, listId: S.listId, households: S.households, members: S.members, lists: S.lists, items: [...S.items.values()], entries: [...S.entries.values()], at: Date.now() }));
@@ -611,7 +616,7 @@ function renderSuggest() {
   const box = $('#suggest'); if (!box) return;
   const inp = $('#addInput');
   const q = stripNorm(inp.value.split('\n').pop() || '');
-  if (!q) { box.innerHTML = !inp.value.trim() && document.activeElement === inp && !S.hideAgain ? buyAgain() : ''; return; }
+  if (!q) { box.innerHTML = !inp.value.trim() && (document.activeElement === inp || S.demoAgain) && !S.hideAgain ? buyAgain() : ''; return; }
   const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status === 'needed').map(e => e.item_id));
   const hits = [...S.items.values()].filter(i => !onList.has(i.id) && i.norm.includes(q) && i.norm !== q)
     .sort((a, b) => (a.norm.startsWith(q) ? 0 : 1) - (b.norm.startsWith(q) ? 0 : 1) || a.norm.length - b.norm.length).slice(0, 8);
@@ -670,7 +675,7 @@ if (history.state?.depth) history.go(-history.state.depth); // reloaded with a s
 const topWrap = () => [...document.querySelectorAll('.sheet-wrap:not(.closing):not(.under)')].pop() || null;
 // child: open on top of the current sheet, which comes back when this one closes (known items → item).
 // Otherwise a sheet replaces the open one in place.
-function sheet(html, { onClose, child, instant, onReveal } = {}) {
+function sheet(html, { onClose, child, instant, onReveal, bare } = {}) {
   const cur = topWrap();
   if (cur && child) cur.classList.add('under');
   else if (cur) dismiss(cur, { instant });
@@ -681,7 +686,7 @@ function sheet(html, { onClose, child, instant, onReveal } = {}) {
   document.body.appendChild(wrap);
   if (instant) wrap.classList.add('open', 'instant');
   else requestAnimationFrame(() => wrap.classList.add('open'));
-  if (!cur || child) pushLayer('sheet', () => { const w = topWrap(); if (w) dismiss(w, { reveal: true }); });
+  if ((!cur || child) && !bare) pushLayer('sheet', () => { const w = topWrap(); if (w) dismiss(w, { reveal: true }); });
   return wrap.firstChild;
 }
 function dismiss(w, { instant, reveal } = {}) {
@@ -694,7 +699,7 @@ function closeSheet() { if (layers.at(-1)?.kind === 'sheet') closeTop(); else { 
 // close the open sheet without touching history, because the next screen takes over its back-button entry
 function leaveSheet() { document.querySelectorAll('.sheet-wrap').forEach(w => dismiss(w)); }
 
-function itemSheet(itemId, entryId, { child, instant } = {}) {
+function itemSheet(itemId, entryId, { child, instant, bare } = {}) {
   const it = S.items.get(itemId); const e = entryId ? S.entries.get(entryId) : null;
   const mine = e ? labelsOf(e) : it.labels || [];
   const showLabels = e || !S.entryLabels; // labels belong to the item on a list
@@ -723,7 +728,7 @@ function itemSheet(itemId, entryId, { child, instant } = {}) {
         if (q !== (e.qty || null) || n !== (e.note || null)) setEntry(e, { qty: q, note: n });
       }
       render();
-    }, child, instant,
+    }, child, instant, bare,
   });
   el.dataset.item = itemId; el.dataset.entry = entryId || '';
   $('#labelForm', el)?.addEventListener('submit', ev => { ev.preventDefault(); const v = $('#newLabel', el).value.trim(); if (v) setLabels(it, [...new Set([...curLabels(it, entryId), v])], entryId); });
@@ -774,7 +779,7 @@ function listsSheet(opts) {
   });
 }
 
-function menuSheet() {
+function menuSheet(opts) {
   const hh = S.households.find(h => h.id === S.hid);
   sheet(`<h2>${drawn('home')} ${esc(hh?.name)}</h2>
     <div class="members">${S.members.map(m => `<span class="avatar" title="${esc(m.display_name)}">${esc((m.display_name || '?').slice(0, 1))}</span><span class="mname">${esc(m.display_name || '?')}</span>`).join('')}</div>
@@ -794,7 +799,7 @@ function menuSheet() {
       ${S.households.length > 1 ? S.households.filter(h => h.id !== S.hid).map(h => `<button data-act="switchHH" data-id="${h.id}">${drawn('swap')} ${esc(h.name)}</button>`).join('') : ''}
       <button data-act="newHH">${drawn('plus')} ${t().newHousehold}</button>
       <button data-act="signout" class="muted">${drawn('door')} ${t().signOut}</button>
-    </div>`);
+    </div>`, opts);
 }
 
 // grouped: list name + a heading per category; flat: just the items, in shopping order
@@ -1217,91 +1222,146 @@ document.addEventListener('paste', ev => {
 
 
 // ---------- guided tour ----------
-const TOUR = [
-  { sel: null, k: 'tWelcome' },
-  { sel: '#addInput', k: 'tAdd' },
-  { sel: '#addInput', k: 'tAgain' },
-  { sel: '.tile .tickbtn', k: 'tTick' },
-  { sel: '.tile', k: 'tSwipe', demo: 'swipe' },
-  { sel: '.tile', k: 'tEdit' },
-  { sel: '.filters', k: 'tFilters', demo: 'filter' },
-  { sel: '.cat .grip', k: 'tOrder' },
-  { sel: '.list-pill', k: 'tLists' },
-  { sel: '[data-act=clearAll]', k: 'tClear', optional: true },
-  { sel: '[data-act=menu]', k: 'tMenu' },
-  { sel: null, k: 'tOffline' },
-];
-// Small animated mock-ups shown inside a tour card, so gestures are seen, not just read about.
-const DEMO_ITEMS = () => S.lang === 'he'
-  ? [['חלב', ''], ['עגבניות', 'שוק'], ['מלפפונים', 'שוק'], ['סוללות', 'אמזון']]
-  : [['Milk', ''], ['Tomatoes', 'Market'], ['Cucumbers', 'Market'], ['Batteries', 'Amazon']];
-function tourDemo(kind) {
-  const tt = t(), [first] = DEMO_ITEMS();
-  if (kind === 'swipe') return `<div class="demo dswipe"><div class="drow" dir="ltr">
-      <span class="dbg derase">${esc(tt.erase)}</span><span class="dbg dpend">${esc(tt.pend)}</span>
-      <div class="dfg" dir="${S.lang === 'he' ? 'rtl' : 'ltr'}"><span class="dbox"></span><span>${esc(first[0])}</span><span class="dfinger">👆</span></div>
-    </div><div class="dcap"><span class="c1">${tt.tSwipeR}</span><span class="c2">${tt.tSwipeL}</span></div></div>`;
-  if (kind === 'filter') {
-    const its = DEMO_ITEMS(), lbl = its[1][1];
-    return `<div class="demo dfilter" data-lbl="${esc(lbl)}">
-      <div class="dpills"><span class="pill dall on">${esc(tt.all)}</span><span class="pill dlbl">${drawn('tag')} <span class="pl">${esc(lbl)}</span></span><span class="pill">${drawn('tag')} <span class="pl">${esc(its[3][1])}</span></span></div>
-      <div class="dlist">${its.map(([n, l]) => `<div class="ditem" data-l="${esc(l)}"><span class="dbox"></span>${esc(n)}${l ? ` <i>${esc(l)}</i>` : ''}</div>`).join('')}</div>
-      <div class="dcap"></div></div>`;
-  }
-  return '';
-}
-function runFilterDemo(box) {
-  const pill = box.querySelector('.dlbl'), all = box.querySelector('.dall'), cap = box.querySelector('.dcap'), lbl = box.dataset.lbl;
-  const caps = [t().tFiltOnly(lbl), t().tFiltHide(lbl), t().tFiltOff];
-  let st = 0;
-  const step = () => {
-    st = (st + 1) % 3; // 1 only · 2 hide · 0 off
-    pill.classList.remove('tap'); void pill.offsetWidth; pill.classList.add('tap');
-    pill.classList.toggle('on', st === 1); pill.classList.toggle('off', st === 2); all.classList.toggle('on', st === 0);
-    pill.firstElementChild.outerHTML = st === 1 ? '<span class="fmark">✓</span>' : st === 2 ? '<span class="fmark">✕</span>' : drawn('tag');
-    box.querySelectorAll('.ditem').forEach(d => d.classList.toggle('gone', st === 1 ? d.dataset.l !== lbl : st === 2 ? d.dataset.l === lbl : false));
-    cap.innerHTML = caps[(st + 2) % 3];
+// The tour runs on a sample list, so it looks the same on an empty app and a full one.
+// The real data is set aside meanwhile (nothing is sent or saved) and comes back when the tour ends.
+const DEMO = {
+  he: { lists: ['סופר', 'פארם', 'מסיבה'], friend: 'דנה', market: 'שוק', amazon: 'אמזון', note: 'בשלות', typed: '2 ביצים',
+    items: { milk: 'חלב', tomatoes: 'עגבניות', cucumbers: 'מלפפונים', bread: 'לחם', pasta: 'פסטה', batteries: 'סוללות', eggs: 'ביצים', bananas: 'בננות', hummus: 'חומוס', coffee: 'קפה', shampoo: 'שמפו', toothpaste: 'משחת שיניים', cups: 'כוסות חד״פ' } },
+  en: { lists: ['Groceries', 'Pharmacy', 'Party'], friend: 'Dana', market: 'Market', amazon: 'Amazon', note: 'ripe ones', typed: '2 eggs',
+    items: { milk: 'Milk', tomatoes: 'Tomatoes', cucumbers: 'Cucumbers', bread: 'Bread', pasta: 'Pasta', batteries: 'Batteries', eggs: 'Eggs', bananas: 'Bananas', hummus: 'Hummus', coffee: 'Coffee', shampoo: 'Shampoo', toothpaste: 'Toothpaste', cups: 'Paper cups' } },
+};
+function demoData() {
+  const D = DEMO[S.lang] || DEMO.en, me = S.user?.id || 'demo-me', friend = 'demo-friend';
+  const ago = d => new Date(Date.now() - d * 864e5).toISOString();
+  const cats = { milk: 'dairy', tomatoes: 'produce', cucumbers: 'produce', bread: 'bakery', pasta: 'pantry', batteries: 'home', eggs: 'dairy', bananas: 'produce', hummus: 'deli', coffee: 'breakfast', shampoo: 'hygiene', toothpaste: 'hygiene', cups: 'home' };
+  const bought = { tomatoes: 6, milk: 9, bananas: 5, hummus: 4, coffee: 3, eggs: 7, bread: 8 };
+  const items = new Map(Object.entries(D.items).map(([k, name]) => ['demo-' + k, {
+    id: 'demo-' + k, household_id: S.hid, name, norm: stripNorm(name), category: cats[k], labels: [],
+    buy_count: bought[k] || 0, last_bought_at: bought[k] ? ago(k === 'tomatoes' ? 4 : 2) : null, last_bought_by: bought[k] ? friend : null }]));
+  const lists = D.lists.map((name, i) => ({ id: 'demo-list' + i, household_id: S.hid, name, emoji: ['🛒', '💊', '🎉'][i], is_default: !i, created_at: ago(30 - i) }));
+  const entries = new Map();
+  const add = (k, list, status = 'needed', extra = {}) => {
+    const e = { id: 'demo-e-' + k, household_id: S.hid, list_id: 'demo-list' + list, item_id: 'demo-' + k, status, qty: null, note: null, labels: [], updated_at: ago(0), updated_by: me, ...extra };
+    entries.set(e.id, e); items.get(e.item_id).labels = e.labels;
   };
-  cap.innerHTML = t().tFiltStart;
-  return setInterval(step, 1900);
+  add('milk', 0, 'needed', { qty: '2' });
+  add('tomatoes', 0, 'needed', { qty: '1', note: D.note, labels: [D.market] });
+  add('cucumbers', 0, 'needed', { labels: [D.market] });
+  add('bread', 0); add('pasta', 0);
+  add('batteries', 0, 'pending', { labels: [D.amazon] });
+  add('eggs', 0, 'done', { updated_by: friend });
+  add('shampoo', 1); add('toothpaste', 1); add('cups', 2);
+  return { lists, listId: 'demo-list0', items, entries, filter: new Map(), showDone: true, hideAgain: false,
+    members: [{ user_id: me, display_name: myName() || '🙂' }, { user_id: friend, display_name: D.friend }] };
 }
+const DEMO_KEYS = ['lists', 'listId', 'items', 'entries', 'filter', 'showDone', 'hideAgain', 'members'];
+function enterDemo() {
+  if (S.demo) return;
+  S.realData = Object.fromEntries(DEMO_KEYS.map(k => [k, S[k]]));
+  Object.assign(S, demoData(), { demo: true, _demoMissed: false });
+  const inp = $('#addInput'); if (inp) inp.value = '';
+  render(); $('#scroller').scrollTop = 0;
+}
+function exitDemo() {
+  if (!S.demo) return;
+  Object.assign(S, S.realData, { demo: false, demoAgain: false, demoOffline: false }); S.realData = null;
+  render();
+  if (S._demoMissed || S.channel) refresh(); // catch up on anything that changed while the tour was showing
+}
+const demoTile = k => document.querySelector(`.tile[data-id="demo-e-${k}"]`);
+const finger = (el, cls = '') => { const f = document.createElement('span'); f.className = 'tfinger ' + cls; f.textContent = '👆'; el.appendChild(f); return f; };
+const closeBare = () => document.querySelectorAll('.sheet-wrap').forEach(w => { w._onClose = null; dismiss(w); });
+// Plays a swipe on a real row: dir 1 = right (erase), -1 = left (on the way). Nothing is changed.
+function playSwipe(k, dir) {
+  const tl = demoTile(k); if (!tl) return () => {};
+  const f = finger(tl, 'mid'), w = tl.offsetWidth, max = w * 0.42 * dir;
+  const ease = x => x < .5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2;
+  let on = true; const t0 = performance.now();
+  const frame = now => {
+    if (!on) return;
+    const c = ((now - t0) % 3000) / 3000;
+    const p = c < .12 ? 0 : c < .42 ? ease((c - .12) / .3) : c < .72 ? 1 : c < .87 ? 1 - ease((c - .72) / .15) : 0;
+    const dx = max * p;
+    tl.classList.toggle('swiping', p > 0); tl.classList.toggle('from-left', dx > 0); tl.classList.toggle('erase-ready', Math.abs(dx) >= w * .35);
+    tl.style.setProperty('--dx', dx + 'px'); tl.style.setProperty('--p', Math.min(1, Math.abs(dx) / (w * .35)));
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  return () => { on = false; f.remove(); tl.classList.remove('swiping', 'from-left', 'erase-ready'); tl.style.setProperty('--dx', '0px'); tl.style.setProperty('--p', 0); };
+}
+const TOUR = [
+  { k: 'tWelcome' },
+  { sel: '#addInput', k: 'tAdd', play() { // types an item into the add line, then clears it
+    const word = (DEMO[S.lang] || DEMO.en).typed; let n = 0;
+    const id = setInterval(() => { const inp = $('#addInput'); if (!inp) return; n = (n + 1) % (word.length + 12); inp.value = word.slice(0, n); }, 140);
+    return () => { clearInterval(id); const inp = $('#addInput'); if (inp) inp.value = ''; };
+  } },
+  { sel: '.addbar', k: 'tAgain', play() { S.demoAgain = true; renderSuggest(); return () => { S.demoAgain = false; renderSuggest(); }; } },
+  { sel: '.tile[data-id="demo-e-milk"]', k: 'tTick', play() {
+    const tl = demoTile('milk'); if (!tl) return;
+    const f = finger(tl, 'box'); const id = setInterval(() => tl.classList.toggle('ticking'), 1400);
+    return () => { clearInterval(id); f.remove(); tl.classList.remove('ticking'); };
+  } },
+  { sel: '.tile[data-id="demo-e-bread"]', k: 'tSwipeR', play: () => playSwipe('bread', 1) },
+  { sel: '.tile[data-id="demo-e-pasta"]', k: 'tSwipeL', play: () => playSwipe('pasta', -1) },
+  { sel: '.sheet', k: 'tEdit', place: 'top', play() { itemSheet('demo-tomatoes', 'demo-e-tomatoes', { bare: true }); return closeBare; } },
+  { sel: '#scroller', k: 'tFilters', place: 'bottom', play(sub) {
+    const lbl = (DEMO[S.lang] || DEMO.en).market, caps = [t().tFiltStart, t().tFiltOnly(lbl), t().tFiltHide(lbl)];
+    let st = 0; sub.innerHTML = caps[0];
+    const id = setInterval(() => {
+      st = (st + 1) % 3;
+      if (st === 1) S.filter.set(lbl, 'only'); else if (st === 2) S.filter.set(lbl, 'hide'); else S.filter.delete(lbl);
+      render(); sub.innerHTML = st ? caps[st] : t().tFiltOff;
+      const pill = document.querySelector(`.filters .pill[data-v="${CSS.escape(lbl)}"]`); if (pill) { pill.classList.add('tapped'); finger(pill, 'pill'); }
+    }, 2200);
+    return () => { clearInterval(id); S.filter.clear(); render(); };
+  } },
+  { sel: '.cat .grip', k: 'tOrder', play() { const g = $('.cat .grip'); g?.classList.add('wiggle'); return () => g?.classList.remove('wiggle'); } },
+  { sel: '.sheet', k: 'tLists', place: 'top', play() { listsSheet({ bare: true }); return closeBare; } },
+  { sel: '[data-act=clearAll]', k: 'tClear' },
+  { sel: '.sheet .menu', k: 'tMenu', place: 'top', play() { menuSheet({ bare: true }); return closeBare; } },
+  { sel: '#sync .offline', k: 'tOffline', play() { S.demoOffline = true; renderSync(); return () => { S.demoOffline = false; renderSync(); }; } },
+];
 const tourKey = () => 'tourDone-' + (S.user?.id || '');
 function startTour() {
-  if (document.getElementById('tour')) return;
+  if (document.getElementById('tour') || !S.hid) return;
   const fromSheet = layers.at(-1)?.kind === 'sheet';
   leaveSheet();
-  const steps = TOUR.filter(st => !st.optional || document.querySelector(st.sel));
-  let i = 0, timer = 0;
+  enterDemo();
+  const steps = TOUR;
+  let i = 0, shown = -1, stop = null, settle = 0;
   const wrap = document.createElement('div'); wrap.id = 'tour';
-  wrap.innerHTML = `<div class="spot"></div><div class="tcard" role="dialog"><p class="ttext"></p><div class="tdemo"></div>
+  wrap.innerHTML = `<div class="spot"></div><div class="tcard" role="dialog"><p class="ttext"></p><p class="tsub"></p>
     <div class="tbtns"><button class="ghost" data-t="skip">${t().tSkip}</button><span class="tdots"></span>
     <button class="ghost" data-t="back">${t().tBack}</button><button class="primary sm" data-t="next"></button></div></div>`;
   document.body.appendChild(wrap);
-  const spot = wrap.querySelector('.spot'), card = wrap.querySelector('.tcard');
-  const end = () => { clearInterval(timer); localStorage.setItem(tourKey(), '1'); wrap.remove(); window.removeEventListener('resize', show); };
+  const spot = wrap.querySelector('.spot'), card = wrap.querySelector('.tcard'), sub = wrap.querySelector('.tsub');
+  const halt = () => { clearTimeout(settle); if (stop) { stop(); stop = null; } };
+  const end = () => { halt(); closeBare(); localStorage.setItem(tourKey(), '1'); wrap.remove(); window.removeEventListener('resize', place); exitDemo(); };
   (fromSheet ? swapLayer : pushLayer)('tour', end); // back button / swipe-back skips the tour
   const done = () => { if (layers.at(-1)?.kind === 'tour') closeTop(); else end(); };
-  function show() {
+  function place() {
     const st = steps[i]; const el = st.sel && document.querySelector(st.sel);
-    wrap.querySelector('.ttext').innerHTML = t()[st.k];
-    const demo = wrap.querySelector('.tdemo');
-    if (demo.dataset.k !== st.k) { // don't restart the animation on resize
-      clearInterval(timer); demo.dataset.k = st.k; demo.innerHTML = st.demo ? tourDemo(st.demo) : '';
-      if (st.demo === 'filter') timer = runFilterDemo(demo.firstElementChild);
-    }
-    wrap.querySelector('[data-t=next]').textContent = i === steps.length - 1 ? t().tDone : t().tNext;
-    wrap.querySelector('[data-t=back]').style.visibility = i ? 'visible' : 'hidden';
-    wrap.querySelector('.tdots').textContent = `${i + 1}/${steps.length}`;
     if (el) {
-      el.scrollIntoView({ block: 'nearest' });
-      const r = el.getBoundingClientRect(), pad = 6;
-      Object.assign(spot.style, { display: 'block', left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + pad * 2 + 'px', height: r.height + pad * 2 + 'px' });
-      const below = r.bottom + 14, cardH = card.offsetHeight || 160;
-      card.style.top = (below + cardH < innerHeight ? below : Math.max(12, r.top - cardH - 14)) + 'px';
+      if (!st.place) el.scrollIntoView({ block: 'nearest' });
+      const r = el.getBoundingClientRect(), pad = 6, top = Math.max(r.top - pad, 4), bottom = Math.min(r.bottom + pad, innerHeight - 4);
+      Object.assign(spot.style, { display: 'block', left: r.left - pad + 'px', top: top + 'px', width: r.width + pad * 2 + 'px', height: Math.max(0, bottom - top) + 'px' });
+      const cardH = card.offsetHeight || 160, below = r.bottom + 14;
+      card.style.top = (st.place === 'top' ? 12 : st.place === 'bottom' ? innerHeight - cardH - 16 : below + cardH < innerHeight ? below : Math.max(12, r.top - cardH - 14)) + 'px';
       card.classList.remove('center'); wrap.classList.remove('nospot');
     } else {
       spot.style.display = 'none'; card.style.top = ''; card.classList.add('center'); wrap.classList.add('nospot');
     }
+  }
+  function show() {
+    const st = steps[i];
+    if (shown !== i) { halt(); sub.innerHTML = ''; shown = i; stop = st.play?.(sub) || null; }
+    wrap.querySelector('.ttext').innerHTML = t()[st.k];
+    wrap.querySelector('[data-t=next]').textContent = i === steps.length - 1 ? t().tDone : t().tNext;
+    wrap.querySelector('[data-t=back]').style.visibility = i ? 'visible' : 'hidden';
+    wrap.querySelector('.tdots').textContent = `${i + 1}/${steps.length}`;
+    place();
+    settle = setTimeout(place, 280); // sheets slide in: measure again once they're up
   }
   wrap.addEventListener('click', ev => {
     const b = ev.target.closest('[data-t]'); if (!b) return;
@@ -1310,7 +1370,7 @@ function startTour() {
     if (i === steps.length - 1) return done();
     i++; show();
   });
-  window.addEventListener('resize', show);
+  window.addEventListener('resize', place);
   requestAnimationFrame(show);
 }
 function maybeAutoTour() {
