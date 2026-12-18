@@ -249,9 +249,9 @@ input:focus { border-bottom-color: var(--ink); background: rgba(255,242,168,.35)
 /* guided tour */
 #tour { position: fixed; inset: 0; z-index: 80; }
 #tour .spot { position: fixed; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(40,30,10,.55); outline: 3px dashed var(--red); outline-offset: 2px; transition: all .25s ease; pointer-events: none; }
-#tour .tcard { position: fixed; left: 50%; transform: translateX(-50%) rotate(-1deg); width: min(92vw, 380px); background: var(--hl); color: var(--ink);
-  padding: 14px 16px 10px; box-shadow: 3px 8px 20px rgba(0,0,0,.3); transition: top .25s ease; }
-#tour .tcard.center { top: 50% !important; transform: translate(-50%, -50%) rotate(-1deg); }
+#tour .tcard { position: fixed; left: 50%; top: auto; bottom: calc(env(safe-area-inset-bottom) + 16px); transform: translateX(-50%) rotate(-1deg); width: min(92vw, 380px); background: var(--hl); color: var(--ink);
+  padding: 14px 16px 10px; box-shadow: 3px 8px 20px rgba(0,0,0,.3); }
+#tour .tcard.attop { top: 12px; bottom: auto; }
 #tour .ttext { margin: 0 0 10px; font-size: 1.05rem; line-height: 1.45; }
 #tour .ttext b { font-weight: 700; }
 #tour .tbtns { display: flex; align-items: center; gap: 6px; }

@@ -1305,7 +1305,7 @@ const TOUR = [
   { sel: '.tile[data-id="demo-e-bread"]', k: 'tSwipeR', play: () => playSwipe('bread', 1) },
   { sel: '.tile[data-id="demo-e-pasta"]', k: 'tSwipeL', play: () => playSwipe('pasta', -1) },
   { sel: '.sheet', k: 'tEdit', place: 'top', play() { itemSheet('demo-tomatoes', 'demo-e-tomatoes', { bare: true }); return closeBare; } },
-  { sel: '#scroller', k: 'tFilters', place: 'bottom', play(sub) {
+  { sel: '#scroller', k: 'tFilters', play(sub) {
     const lbl = (DEMO[S.lang] || DEMO.en).market, caps = [t().tFiltStart, t().tFiltOnly(lbl), t().tFiltHide(lbl)];
     let st = 0; sub.innerHTML = caps[0];
     const id = setInterval(() => {
@@ -1340,18 +1340,19 @@ function startTour() {
   const end = () => { halt(); closeBare(); localStorage.setItem(tourKey(), '1'); wrap.remove(); window.removeEventListener('resize', place); exitDemo(); };
   (fromSheet ? swapLayer : pushLayer)('tour', end); // back button / swipe-back skips the tour
   const done = () => { if (layers.at(-1)?.kind === 'tour') closeTop(); else end(); };
+  // The card stays put: pinned to the bottom, and to the top only while a sheet fills the bottom.
   function place() {
     const st = steps[i]; const el = st.sel && document.querySelector(st.sel);
-    if (el) {
-      if (!st.place) el.scrollIntoView({ block: 'nearest' });
-      const r = el.getBoundingClientRect(), pad = 6, top = Math.max(r.top - pad, 4), bottom = Math.min(r.bottom + pad, innerHeight - 4);
-      Object.assign(spot.style, { display: 'block', left: r.left - pad + 'px', top: top + 'px', width: r.width + pad * 2 + 'px', height: Math.max(0, bottom - top) + 'px' });
-      const cardH = card.offsetHeight || 160, below = r.bottom + 14;
-      card.style.top = (st.place === 'top' ? 12 : st.place === 'bottom' ? innerHeight - cardH - 16 : below + cardH < innerHeight ? below : Math.max(12, r.top - cardH - 14)) + 'px';
-      card.classList.remove('center'); wrap.classList.remove('nospot');
-    } else {
-      spot.style.display = 'none'; card.style.top = ''; card.classList.add('center'); wrap.classList.add('nospot');
+    card.classList.toggle('attop', st.place === 'top');
+    wrap.classList.toggle('nospot', !el); spot.style.display = el ? 'block' : 'none';
+    if (!el) return;
+    const sc = $('#scroller'), free = innerHeight - card.offsetHeight - 30;
+    if (st.place !== 'top' && sc?.contains(el) && el !== sc) { // keep the row clear of the card
+      const r0 = el.getBoundingClientRect();
+      if (r0.bottom > free) sc.scrollTop += r0.bottom - free + 8;
     }
+    const r = el.getBoundingClientRect(), pad = 6, top = Math.max(r.top - pad, 4), bottom = Math.min(r.bottom + pad, st.place === 'top' ? innerHeight - 4 : Math.max(free + 10, r.top + 20));
+    Object.assign(spot.style, { left: r.left - pad + 'px', top: top + 'px', width: r.width + pad * 2 + 'px', height: Math.max(0, bottom - top) + 'px' });
   }
   function show() {
     const st = steps[i];
