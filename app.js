@@ -1289,6 +1289,17 @@ function playSwipe(k, dir) {
   requestAnimationFrame(frame);
   return () => { on = false; f.remove(); tl.classList.remove('swiping', 'from-left', 'erase-ready'); tl.style.setProperty('--dx', '0px'); tl.style.setProperty('--p', 0); };
 }
+// Shows one tap on the sample "market" label: from one filter state to the next, then holds it.
+function tapFilter(from, to) {
+  const lbl = (DEMO[S.lang] || DEMO.en).market;
+  const set = m => { if (m) S.filter.set(lbl, m); else S.filter.delete(lbl); render(); };
+  set(from);
+  const id = setTimeout(() => {
+    set(to);
+    const pill = document.querySelector(`.filters .pill[data-v="${CSS.escape(lbl)}"]`); if (pill) { pill.classList.add('tapped'); finger(pill, 'pill'); }
+  }, 700);
+  return () => { clearTimeout(id); S.filter.clear(); render(); };
+}
 const TOUR = [
   { k: 'tWelcome' },
   { sel: '#addInput', k: 'tAdd', play() { // types an item into the add line, then clears it
@@ -1305,17 +1316,8 @@ const TOUR = [
   { sel: '.tile[data-id="demo-e-bread"]', k: 'tSwipeR', play: () => playSwipe('bread', 1) },
   { sel: '.tile[data-id="demo-e-pasta"]', k: 'tSwipeL', play: () => playSwipe('pasta', -1) },
   { sel: '.sheet', k: 'tEdit', place: 'top', play() { itemSheet('demo-tomatoes', 'demo-e-tomatoes', { bare: true }); return closeBare; } },
-  { sel: '#scroller', k: 'tFilters', play(sub) {
-    const lbl = (DEMO[S.lang] || DEMO.en).market, caps = [t().tFiltStart, t().tFiltOnly(lbl), t().tFiltHide(lbl)];
-    let st = 0; sub.innerHTML = caps[0];
-    const id = setInterval(() => {
-      st = (st + 1) % 3;
-      if (st === 1) S.filter.set(lbl, 'only'); else if (st === 2) S.filter.set(lbl, 'hide'); else S.filter.delete(lbl);
-      render(); sub.innerHTML = st ? caps[st] : t().tFiltOff;
-      const pill = document.querySelector(`.filters .pill[data-v="${CSS.escape(lbl)}"]`); if (pill) { pill.classList.add('tapped'); finger(pill, 'pill'); }
-    }, 2200);
-    return () => { clearInterval(id); S.filter.clear(); render(); };
-  } },
+  { sel: '#scroller', k: 'tFiltOnly', play: () => tapFilter(null, 'only') },
+  { sel: '#scroller', k: 'tFiltHide', play: () => tapFilter('only', 'hide') },
   { sel: '.cat .grip', k: 'tOrder', play() { const g = $('.cat .grip'); g?.classList.add('wiggle'); return () => g?.classList.remove('wiggle'); } },
   { sel: '.sheet', k: 'tLists', place: 'top', play() { listsSheet({ bare: true }); return closeBare; } },
   { sel: '[data-act=clearAll]', k: 'tClear' },
@@ -1357,7 +1359,7 @@ function startTour() {
   function show() {
     const st = steps[i];
     if (shown !== i) { halt(); sub.innerHTML = ''; shown = i; stop = st.play?.(sub) || null; }
-    wrap.querySelector('.ttext').innerHTML = t()[st.k];
+    const txt = t()[st.k]; wrap.querySelector('.ttext').innerHTML = typeof txt === 'function' ? txt((DEMO[S.lang] || DEMO.en).market) : txt;
     wrap.querySelector('[data-t=next]').textContent = i === steps.length - 1 ? t().tDone : t().tNext;
     wrap.querySelector('[data-t=back]').style.visibility = i ? 'visible' : 'hidden';
     wrap.querySelector('.tdots').textContent = `${i + 1}/${steps.length}`;
