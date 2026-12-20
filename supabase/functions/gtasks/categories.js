@@ -112,6 +112,23 @@ const PREPARED = RULES.map(([cat, emoji, ...kws]) => ({ cat, emoji, kws: kws.map
   .flatMap(r => r.kws.map(k => ({ cat: r.cat, emoji: r.emoji, k })))
   .sort((a, b) => b.k.length - a.k.length);
 
+// Hebrew ↔ English names of the same product ("cucumbers" = "מלפפונים"), taken from the rules above.
+// Only rules naming one product are used (one Hebrew or one English keyword), and the whole name has to
+// be that keyword (plus a short plural ending), so "חלב שיבולת" never matches plain "milk".
+const HEB = /[\u0590-\u05ff]/;
+const PAIRS = RULES.map(([, , ...kws]) => {
+  const k = kws.map(stripNorm), he = k.filter(x => HEB.test(x)), en = k.filter(x => !HEB.test(x));
+  return he.length && en.length && (he.length === 1 || en.length === 1) ? k : null;
+});
+export function transKey(name) {
+  const n = stripNorm(name);
+  for (let i = 0; i < PAIRS.length; i++) {
+    const kws = PAIRS[i]; if (!kws) continue;
+    for (const k of kws) if (n === k || (!n.includes(' ') && !k.includes(' ') && n.startsWith(k) && n.length - k.length <= 3)) return 'r' + i;
+  }
+  return null;
+}
+
 export function guess(name) {
   const n = ' ' + stripNorm(name) + ' ';
   let best = null;
