@@ -1,7 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { STR } from './i18n.js';
-import { CATEGORIES, CAT, guess, stripNorm, emojiFor } from './categories.js';
+import { CATEGORIES, CAT, guess, stripNorm, emojiFor, transKey } from './categories.js';
 import { drawn, listIcon, iconUrl } from './icons.js';
 for (const k of ['trash', 'truck', 'undo']) document.documentElement.style.setProperty('--ic-' + k, iconUrl(k));
 
@@ -91,6 +91,8 @@ function findItem(name) {
   hit = all.find(it => dupKey(it.norm) === k);
   if (hit) return hit;
   if (n.length >= 5) hit = all.find(it => it.norm.length >= 5 && lev1(it.norm, n));
+  const tk = !hit && transKey(name); // the same product in the other language
+  if (tk) hit = all.find(it => transKey(it.name) === tk);
   return hit || null;
 }
 
@@ -112,8 +114,16 @@ async function loadHousehold(hid) {
 // Fold duplicate known items (plural/singular, word order) into one, moving their list entries.
 async function mergeDuplicates() {
   if (S.demo) return;
-  const groups = new Map();
-  for (const it of S.items.values()) { const k = dupKey(it.norm); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(it); }
+  // same product = same dupKey, or the same product in the other language (transKey): join both
+  const groups = new Map(), groupOf = new Map();
+  for (const it of S.items.values()) {
+    const keys = [dupKey(it.norm), transKey(it.name)].filter(Boolean);
+    const found = [...new Set(keys.map(k => groupOf.get(k)).filter(Boolean))];
+    const g = found[0] || []; if (!found.length) groups.set(it.id, g);
+    for (const o of found.slice(1)) { g.push(...o); groups.forEach((v, k) => { if (v === o) groups.delete(k); }); }
+    g.push(it);
+    for (const x of g) for (const k of [dupKey(x.norm), transKey(x.name)].filter(Boolean)) groupOf.set(k, g);
+  }
   const entriesOf = id => [...S.entries.values()].filter(e => e.item_id === id);
   const score = it => { const es = entriesOf(it.id); return (es.some(e => e.status !== 'done') ? 1000 : 0) + es.length * 10 - it.name.length / 100; };
   let changed = false;

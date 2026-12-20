@@ -7,7 +7,7 @@
 // action checks the user's token itself.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 // copy of the app's categories.js (keep identical: supabase/tests checks it; redeploy after changing)
-import { guess, stripNorm } from './categories.js';
+import { guess, stripNorm, transKey } from './categories.js';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
 const secretKey = (() => {
@@ -64,7 +64,8 @@ type Item = { id: string; name: string; norm: string };
 export function findItem(items: Item[], name: string) {
   const n = stripNorm(name);
   return items.find(it => it.norm === n) || items.find(it => dupKey(it.norm) === dupKey(n))
-    || (n.length >= 5 ? items.find(it => it.norm.length >= 5 && lev1(it.norm, n)) : undefined) || null;
+    || (n.length >= 5 ? items.find(it => it.norm.length >= 5 && lev1(it.norm, n)) : undefined)
+    || ((tk => tk ? items.find(it => transKey(it.name) === tk) : undefined)(transKey(name))) || null; // other language
 }
 const taskTitle = (name: string, qty: string | null) => (qty ? `${name} ×${qty}` : name);
 
@@ -239,7 +240,12 @@ export async function syncNote(link: any, token: string, listId: string) {
   if (!task || task.deleted) { await db.from('gtasks_links').update({ note_task_id: null, tasklist_id: null, last_error: 'list-gone' }).eq('user_id', who); throw new HttpError(409, 'list-gone'); }
   const items = must(await db.from('items').select('id, name, norm').eq('household_id', hid)) as Item[];
   const entries = new Map((must(await db.from('entries').select('id, item_id, status, qty, updated_at, created_at').eq('list_id', listId)) as any[]).map(e => [e.id, e]));
-  const mapped = new Set((must(await db.from('gtasks_map').select('entry_id').eq('user_id', who)) as any[]).map(m => m.entry_id));
+  // what we wrote last time: rows (entry ids), their products (item ids) and the line text keys
+  const maps = must(await db.from('gtasks_map').select('task_id, entry_id, task_updated').eq('user_id', who)) as any[];
+  const mapped = new Set(maps.map(m => m.entry_id));
+  const mappedItems = new Set(maps.filter(m => m.task_id.startsWith('i:')).map(m => m.task_id.slice(2)));
+  const mappedLines = new Set(maps.map(m => m.task_updated).filter(Boolean));
+  const lineKey = (s: string) => dupKey(stripNorm(parseLine(s).name));
   let added = 0;
   const setEntry = async (e: any, patch: any) => { Object.assign(e, patch); must(await db.from('entries').update({ ...patch, updated_by: who }).eq('id', e.id)); };
   const lineFor = (e: any) => taskTitle(items.find(i => i.id === e.item_id)?.name || '', e.qty);
@@ -251,7 +257,9 @@ export async function syncNote(link: any, token: string, listId: string) {
     if (!name) continue;
     let it = findItem(items, name);
     let e = it ? [...entries.values()].find(x => x.item_id === it!.id) : undefined;
-    if (!(e && mapped.has(e.id))) { // a line we didn't write: someone said it to Google
+    const ours = (e && mapped.has(e.id)) || (it && mappedItems.has(it.id)) || mappedLines.has(lineKey(raw));
+    if (ours && !(e && mapped.has(e.id))) continue; // we wrote it, and it's since been removed in the app: drop the line
+    if (!ours) { // a line we didn't write: someone said it to Google
       if (!it) {
         const row = { household_id: hid, name, norm: stripNorm(name), category: guess(name).category, labels: [] };
         const ins = await db.from('items').insert(row).select('id, name, norm').single();
@@ -287,7 +295,7 @@ export async function syncNote(link: any, token: string, listId: string) {
     await google(token, path, { method: 'PATCH', body: JSON.stringify({ notes: text }) });
   }
   must(await db.from('gtasks_map').delete().eq('user_id', who));
-  if (want.length) must(await db.from('gtasks_map').insert(want.map(id => ({ user_id: who, task_id: 'n:' + id, entry_id: id, done: false }))));
+  if (want.length) must(await db.from('gtasks_map').insert(want.map(id => { const e = entries.get(id); return { user_id: who, task_id: 'i:' + e.item_id, entry_id: id, task_updated: lineKey(lineFor(e)), done: false }; })));
   await db.from('gtasks_links').update({ last_ok: new Date().toISOString(), last_error: null }).eq('user_id', who);
   return { added };
 }

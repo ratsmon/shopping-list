@@ -175,5 +175,23 @@ assert(Deno.readTextFileSync(new URL('../../categories.js', here)) === Deno.read
   await sync();
   const ban = T.items.find(i => i.norm === 'bananas');
   assert(ban && nent(ban.id) && lines().includes('bananas') && !lines().includes('עגבניות'), 'next sync picks it up and applies the app tick');
+  // English line for a Hebrew item: same product
+  T.items.push({ id: 'i-cuc', household_id: H, name: 'גזר', norm: 'גזר' });
+  T.entries.push({ id: 'n-cuc', list_id: L3, item_id: 'i-cuc', household_id: H, status: 'done', qty: null, updated_at: now(), created_at: '20' });
+  note.notes += '\nCarrots';
+  await sync();
+  assert(!T.items.some(i => i.norm === 'carrots') && nent('i-cuc').status === 'needed', 'English "Carrots" revives the Hebrew גזר');
+  assert(lines().includes('גזר') && !lines().includes('Carrots'), 'note line rewritten to the list name');
+  // removed in the app → line goes, and is not re-added
+  T.entries = T.entries.filter(e => e.id !== 'n-cuc');
+  await sync();
+  assert(!lines().includes('גזר'), 'removed in app → line removed from note');
+  assert(!nent('i-cuc'), 'and not re-added');
+  // removed in app while Assistant edits at the same time: line stays this round, still not re-added next round
+  T.entries = T.entries.filter(e => e.item_id !== ban.id);
+  gets = 0; globalThis.fetch = (async (url: string, init: any = {}) => { if ((init.method || 'GET') === 'GET' && url.endsWith('/tasks/NOTE') && ++gets === 2) note.notes += '\nkiwi'; return realGet(url, init); }) as any;
+  await sync(); globalThis.fetch = realGet;
+  await sync();
+  assert(!nent(ban.id) && !lines().includes('bananas') && lines().includes('kiwi'), 'app removal survives a skipped write');
 }
 console.log('note mode passed');
