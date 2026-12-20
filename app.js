@@ -106,6 +106,8 @@ async function loadHousehold(hid) {
   await fetchData();
   subscribe();
   mergeDuplicates().catch(e => console.warn('merge failed', e));
+  gtSync();
+  if (gtReturn) { const v = gtReturn; gtReturn = null; if (v === 'linked') { toast(t().gtLinkedToast); gtSheet({ pick: true }); } else toast(v === 'cancel' ? t().gtCancelled : t().error); }
 }
 // Fold duplicate known items (plural/singular, word order) into one, moving their list entries.
 async function mergeDuplicates() {
@@ -212,6 +214,7 @@ function wake() {
   if (!S.hid) return;
   refresh();
   if (S.channel?.state !== 'joined') subscribe();
+  gtSync();
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); else saveSnap(); });
 window.addEventListener('online', wake);
@@ -294,6 +297,7 @@ function enqueue(op) {
     op.ids = op.ids.filter(id => !unsent.has(id));
   }
   if (op.k !== 'del' || op.ids.length) S.outbox.push(op);
+  if (op.t === 'entries') gtSoon();
   kick();
 }
 function kick() { saveOutbox(); flush(); }
@@ -787,6 +791,7 @@ function menuSheet(opts) {
       <button data-act="invite">${drawn('mail')} ${t().invite}</button>
       <button data-act="export">${drawn('clipboard')} ${t().export}</button>
       <button data-act="known">${drawn('book')} ${t().known}</button>
+      <button data-act="voice">${drawn('mic')} ${t().voice}</button>
       <button data-act="storeOrder">${drawn('grip')} ${t().storeOrder}</button>
       <button data-act="tour">${drawn('compass')} ${t().tour}</button>
       <button data-act="lang">${drawn('globe')} ${t().language}</button>
@@ -800,6 +805,107 @@ function menuSheet(opts) {
       <button data-act="newHH">${drawn('plus')} ${t().newHousehold}</button>
       <button data-act="signout" class="muted">${drawn('door')} ${t().signOut}</button>
     </div>`, opts);
+}
+
+// ---------- add by voice: a linked Google Tasks list ----------
+// The server function (supabase/functions/gtasks) mirrors a Google Tasks list and one of our lists.
+// There is no background job: whoever in the household has the app open triggers the sync.
+let gtReturn = new URLSearchParams(location.search).get('gtasks'); // back from Google's consent screen
+if (gtReturn) { const u = new URL(location.href); u.searchParams.delete('gtasks'); history.replaceState(history.state, '', u); }
+const GT_EVERY = 60_000;
+const gtState = new Map(); // hid → { none: no one linked, at: last call }
+async function gtCall(action, body = {}) {
+  const { data, error } = await sb.functions.invoke('gtasks', { body: { action, household_id: S.hid, ...body } });
+  if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch {} const e = new Error(msg); e.code = msg; throw e; }
+  return data;
+}
+let gtTimer = null, gtBusy = false;
+async function gtSync({ force = false } = {}) {
+  clearTimeout(gtTimer); gtTimer = null;
+  if (S.demo || !S.hid || !S.authed || S.offline || navigator.onLine === false || document.visibilityState === 'hidden') return;
+  const st = gtState.get(S.hid) || {}; gtState.set(S.hid, st);
+  if (st.none && !force) return;
+  const wait = (st.at || 0) + 20_000 - Date.now();
+  if (wait > 0 && !force) { gtTimer = setTimeout(gtSync, wait); return; }
+  if (gtBusy) return;
+  gtBusy = true; st.at = Date.now();
+  try { const r = await gtCall('sync', force ? { force: true } : {}); st.none = !r?.links; }
+  catch (e) { if (e.code === 'not-configured' || e.code === 'not a member') st.none = true; console.warn('voice sync', e.message); }
+  finally { gtBusy = false; }
+}
+function gtSoon() { const st = gtState.get(S.hid); if (st && !st.none && !gtTimer) gtTimer = setTimeout(gtSync, 5000); }
+setInterval(() => { if (document.visibilityState === 'visible') gtSync(); }, GT_EVERY);
+
+const ago = iso => {
+  if (!iso) return t().gtNever;
+  const s = Math.round((Date.parse(iso) - Date.now()) / 1000), rtf = new Intl.RelativeTimeFormat(S.lang, { numeric: 'auto' });
+  return Math.abs(s) < 60 ? rtf.format(s, 'second') : Math.abs(s) < 3600 ? rtf.format(Math.round(s / 60), 'minute') : Math.abs(s) < 86400 ? rtf.format(Math.round(s / 3600), 'hour') : rtf.format(Math.round(s / 86400), 'day');
+};
+const gtDemo = title => `<div class="gt-demo" aria-hidden="true"><div class="gt-bubble">${drawn('mic')}<span dir="ltr">“${esc(t().gtSay(title))}”</span></div>
+  <div class="gt-arrow">↓</div><div class="gt-tile"><span class="em">🥛</span><span>${S.lang === 'he' ? 'חלב' : 'Milk'}</span><span class="gt-who">${esc(myName() || '')}</span></div></div>`;
+
+async function gtSheet({ pick = false, instant = false } = {}) {
+  const head = `<h2>${drawn('mic')} ${t().voiceTitle}</h2>`;
+  const el = sheet(`${head}<div class="gt-body"><p class="muted center">…</p></div>`, { instant });
+  const body = $('.gt-body', el);
+  let st;
+  try { st = await gtCall('status'); }
+  catch (e) { body.innerHTML = `<p class="muted">${esc(e.code === 'not-configured' ? t().gtNotSetup : t().error)}</p>`; return; }
+  const mine = st.mine, others = st.links.filter(l => !l.mine && l.ready);
+  const via = others.map(l => `<p class="muted small">${drawn('check')} ${esc(t().gtVia(memberName(l.user_id)))} · «${esc(l.tasklist_title)}»</p>`).join('');
+  const listName = id => S.lists.find(l => l.id === id)?.name || (S.lists.find(l => l.is_default) || S.lists[0])?.name || '';
+  if (!mine || !mine.linked) {
+    body.innerHTML = `${gtDemo(t().gtNewName)}<p>${t().gtIntro}</p><p class="muted small">${t().gtHow}</p>${via}
+      ${mine?.last_error === 'reconnect' ? `<p class="warn-text">${t().gtReconnect}</p>` : ''}
+      <div class="sheet-foot"><button class="primary" data-act="gtConnect">${t().gtConnect}</button></div>`;
+    return;
+  }
+  if (pick || !mine.ready) return gtPicker(body, mine);
+  body.innerHTML = `${gtDemo(mine.tasklist_title)}
+    <div class="gt-pair"><div><small class="muted">Google Tasks</small><b><bdi>${esc(mine.tasklist_title)}</bdi></b></div><span class="gt-sw">⇄</span><div><small class="muted">${esc(t().appName)}</small><b><bdi>${esc(listName(mine.list_id))}</bdi></b></div></div>
+    <p class="muted small">${t().gtHow}</p>
+    <p class="muted small">${t().gtLast}: ${esc(ago(mine.last_ok))}</p>
+    ${mine.last_error ? `<p class="warn-text">${esc(mine.last_error === 'reconnect' ? t().gtReconnect : mine.last_error === 'list-gone' ? t().gtListGone : t().error)}</p>` : ''}${via}
+    <div class="sheet-foot"><button class="ghost" data-act="gtUnlink">${t().gtUnlink}</button>
+    ${mine.last_error === 'reconnect' ? `<button class="primary" data-act="gtConnect">${t().gtConnect}</button>` : `<button class="primary" data-act="gtChange">${t().gtChange}</button>`}</div>`;
+}
+async function gtPicker(body, mine) {
+  let r;
+  try { r = await gtCall('lists'); } catch (e) { body.innerHTML = `<p class="warn-text">${esc(e.code === 'reconnect' ? t().gtReconnect : t().error)}</p><div class="sheet-foot"><button class="primary" data-act="gtConnect">${t().gtConnect}</button></div>`; return; }
+  const cur = r.current || r.suggested;
+  const ours = S.lists.find(l => l.id === mine.list_id) || S.lists.find(l => l.is_default) || S.lists[0];
+  body.innerHTML = `<label>${t().gtPick}</label>
+    <div class="gt-lists">${r.lists.map(l => `<label class="gt-opt"><input type="radio" name="gtl" value="${esc(l.id)}" ${l.id === cur ? 'checked' : ''}><span class="grow">${esc(l.title)}</span>${l.id === r.suggested ? `<small class="ptag new">${t().gtSuggested}</small>` : ''}</label>`).join('')}
+      <label class="gt-opt"><input type="radio" name="gtl" value="" ${cur ? '' : 'checked'}><span class="gt-newlbl">${t().gtNew}:</span><input id="gtNew" class="grow" value="${esc(t().gtNewName)}" dir="auto"></label></div>
+    ${r.lists.length ? '' : `<p class="muted small">${t().gtNoLists}</p>`}
+    <label>${t().gtInto}</label>
+    <select id="gtOurs">${S.lists.map(l => `<option value="${l.id}" ${l.id === ours?.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>
+    <div class="sheet-foot"><button class="primary" id="gtSave">${t().gtSave}</button></div>`;
+  $('#gtNew', body).addEventListener('focus', () => { $('input[name=gtl][value=""]', body).checked = true; });
+  $('#gtSave', body).addEventListener('click', async ev => {
+    const btn = ev.currentTarget, tid = $('input[name=gtl]:checked', body)?.value || '';
+    const name = $('#gtNew', body).value.trim();
+    if (!tid && !name) return shake($('#gtNew', body));
+    const listId = $('#gtOurs', body).value;
+    btn.disabled = true; btn.textContent = '…';
+    try {
+      const res = await gtCall('choose', { tasklist_id: tid || null, create_title: tid ? null : name, list_id: (S.lists.find(l => l.is_default)?.id === listId) ? null : listId });
+      const st = gtState.get(S.hid) || {}; st.none = false; st.at = Date.now(); gtState.set(S.hid, st);
+      buzz(); toast(t().gtSaved(res.added || 0));
+      gtSheet({ instant: true });
+    } catch (e) { btn.disabled = false; btn.textContent = t().gtSave; toast(e.code === 'reconnect' ? t().gtReconnect : t().error); }
+  });
+}
+async function gtConnect(b) {
+  b.disabled = true;
+  try { const { url } = await gtCall('start', { return_to: location.origin + location.pathname }); saveSnap(); location.href = url; }
+  catch (e) { b.disabled = false; toast(e.code === 'not-configured' ? t().gtNotSetup : t().error); }
+}
+async function gtUnlink(b) {
+  if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().sure; return; }
+  b.disabled = true;
+  try { await gtCall('unlink'); gtState.delete(S.hid); toast(t().gtUnlinked); gtSheet({ instant: true }); }
+  catch { b.disabled = false; toast(t().error); }
 }
 
 // grouped: list name + a heading per category; flat: just the items, in shopping order
@@ -1134,6 +1240,10 @@ document.addEventListener('click', async ev => {
       break;
     }
     case 'known': knownSheet(); break;
+    case 'voice': gtSheet(); break;
+    case 'gtConnect': gtConnect(b); break;
+    case 'gtChange': gtSheet({ pick: true, instant: true }); break;
+    case 'gtUnlink': gtUnlink(b); break;
     case 'tour': startTour(); break;
     case 'export': exportSheet(); break;
     case 'exportMode': {

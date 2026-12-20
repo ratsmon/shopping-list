@@ -429,3 +429,21 @@ html[data-paper="plain"] .cat h3 { align-items: center; padding-bottom: 0; margi
 .settings-group[hidden] { display: none; }
 /* sheets the tour opens sit lower, so its card fits above them */
 #tour ~ .sheet-wrap .sheet { max-height: 64dvh; }
+
+/* add by voice (Google Tasks) */
+.gt-demo { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 6px 0 12px; }
+.gt-bubble { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 8px 12px; background: var(--paper2); border: 1.5px solid var(--ink);
+  border-radius: 16px 16px 16px 4px; font-size: .9rem; animation: pop .3s; }
+.gt-bubble .ic { flex: none; width: 20px; height: 20px; }
+.gt-arrow { color: var(--pencil); font-size: 1.2rem; line-height: 1; }
+.gt-tile { display: flex; align-items: center; gap: 8px; min-width: 60%; padding: 6px 12px; border-bottom: 1.5px dashed var(--pencil); animation: pop .3s .25s both; }
+.gt-tile .em { font-size: 1.2rem; } .gt-who { margin-inline-start: auto; font-size: .75rem; color: var(--pencil); }
+.gt-pair { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 4px 0 10px; text-align: center; font-size: 1.05rem; }
+.gt-pair > div { display: flex; flex-direction: column; min-width: 0; } .gt-pair b { overflow-wrap: anywhere; } .gt-sw { color: var(--pencil); font-size: 1.3rem; }
+.gt-lists { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 12px; }
+.gt-opt { display: flex !important; flex-direction: row !important; color: var(--ink) !important; align-items: center; gap: 8px; padding: 8px 4px; border-bottom: 1px dashed var(--paper2); font-weight: normal; }
+.gt-opt input[type=radio] { flex: none; width: 18px; height: 18px; accent-color: var(--ink); margin: 0; }
+.gt-opt input:not([type]) { flex: 1; width: auto; min-width: 0; margin: 0; padding: 4px 8px; }
+.gt-newlbl { white-space: nowrap; }
+.warn-text { color: var(--red); }
+.sheet-foot .armed { background: var(--red); color: #fff; border-color: var(--red); }
