@@ -447,3 +447,5 @@ html[data-paper="plain"] .cat h3 { align-items: center; padding-bottom: 0; margi
 .gt-newlbl { white-space: nowrap; }
 .warn-text { color: var(--red); }
 .sheet-foot .armed { background: var(--red); color: #fff; border-color: var(--red); }
+
+.gt-more { margin: 0 0 12px; } .gt-more summary { cursor: pointer; color: var(--pencil); font-size: .9rem; padding: 4px 0; }

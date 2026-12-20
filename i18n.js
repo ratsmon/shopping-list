@@ -48,7 +48,7 @@ export const STR = {
     gtInto: 'מסתנכרנת עם הרשימה', gtSave: 'שמירה וסנכרון', gtChange: 'החלפת רשימה', gtUnlink: 'ניתוק', gtUnlinked: 'נותק מ-Google Tasks',
     gtTry: 'נסו לומר:', gtSay: t => `Hey Google, add milk to my ${t}${/list$/i.test(t.trim()) ? '' : ' list'}`, gtLast: 'סנכרון אחרון', gtNever: 'עוד לא',
     gtReconnect: 'גוגל מבקש להתחבר שוב', gtListGone: 'הרשימה ב-Google נמחקה. בחרו אחרת.', gtNotSetup: 'החיבור לגוגל עוד לא הוגדר בשרת.',
-    gtVia: n => `מחובר דרך ${n}`, gtCancelled: 'החיבור לגוגל בוטל', gtLinkedToast: 'מחובר! עכשיו בוחרים רשימה', gtSaved: n => n ? `מחובר ✓ נוספו ${n} פריטים מגוגל` : 'מחובר ✓', gtNoLists: 'אין רשימות ב-Google Tasks עדיין',
+    gtVia: n => `מחובר דרך ${n}`, gtCancelled: 'החיבור לגוגל בוטל', gtLinkedToast: 'מחובר! עכשיו בוחרים רשימה', gtSaved: n => n ? `מחובר ✓ נוספו ${n} פריטים מגוגל` : 'מחובר ✓', gtNoLists: 'אין רשימות ב-Google Tasks עדיין', gtNoteHead: m => `פתק ברשימה הראשית «${m}» (רק אליה Google Assistant כותב)`, gtNewNote: 'פתק חדש', gtNoteName: 'Grocery list', gtOrList: 'או רשימה נפרדת ב-Google Tasks', gtNoteTag: 'פתק',
   },
   en: {
     appName: 'Shopping List', tagline: 'Shop together, minus the chaos',
@@ -99,6 +99,6 @@ export const STR = {
     gtInto: 'Syncs with our list', gtSave: 'Save and sync', gtChange: 'Change list', gtUnlink: 'Disconnect', gtUnlinked: 'Disconnected from Google Tasks',
     gtTry: 'Try saying:', gtSay: t => `Hey Google, add milk to my ${t}${/list$/i.test(t.trim()) ? '' : ' list'}`, gtLast: 'Last sync', gtNever: 'not yet',
     gtReconnect: 'Google wants you to sign in again', gtListGone: 'That Google list was deleted. Pick another.', gtNotSetup: "The Google connection isn't set up on the server yet.",
-    gtVia: n => `Connected via ${n}`, gtCancelled: 'Google connection cancelled', gtLinkedToast: 'Connected! Now pick a list', gtSaved: n => n ? `Connected ✓ ${n} items came in from Google` : 'Connected ✓', gtNoLists: 'No Google Tasks lists yet',
+    gtVia: n => `Connected via ${n}`, gtCancelled: 'Google connection cancelled', gtLinkedToast: 'Connected! Now pick a list', gtSaved: n => n ? `Connected ✓ ${n} items came in from Google` : 'Connected ✓', gtNoLists: 'No Google Tasks lists yet', gtNoteHead: m => `A note in your main list «${m}» (the only list Google Assistant writes to)`, gtNewNote: 'New note', gtNoteName: 'Grocery list', gtOrList: 'Or a separate Google Tasks list', gtNoteTag: 'note',
   },
 };
