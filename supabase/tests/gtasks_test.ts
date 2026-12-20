@@ -1,4 +1,4 @@
-// Run: deno run -A --import-map=supabase/tests/import_map.json supabase/tests/gtasks_test.ts
+// Run: deno run -A supabase/tests/gtasks_test.ts
 // In-memory fakes for the database and Google Tasks; exercises syncLink end to end.
 Deno.env.set('GTASKS_TEST', '1'); Deno.env.set('SUPABASE_URL', 'https://x.supabase.co'); Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'k');
 Deno.env.set('GOOGLE_CLIENT_ID', 'cid'); Deno.env.set('GOOGLE_CLIENT_SECRET', 'sec');
@@ -130,3 +130,5 @@ console.log('all passed');
 // claim filter used by the sync action
 const q = new Q('gtasks_links'); q.or(`sync_at.is.null,sync_at.lt."2026-12-20T09:00:00.000Z"`);
 assert(q.f[0]({ sync_at: '2026-12-20T08:00:00.000Z' }) && !q.f[0]({ sync_at: '2026-12-20T09:30:00.000Z' }), 'claim filter parses quoted time');
+const here = new URL('.', import.meta.url);
+assert(Deno.readTextFileSync(new URL('../../categories.js', here)) === Deno.readTextFileSync(new URL('../functions/gtasks/categories.js', here)), "function's categories.js matches the app's");

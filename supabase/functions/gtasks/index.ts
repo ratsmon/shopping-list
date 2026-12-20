@@ -6,8 +6,8 @@
 // Deployed with verify_jwt off because Google redirects the browser to /callback; every other
 // action checks the user's token itself.
 import { createClient } from 'npm:@supabase/supabase-js@2';
-// the app's own category rules, served by GitHub Pages (bundled in at deploy time: redeploy after changing them)
-import { guess, stripNorm } from 'https://ratsmon.github.io/shopping-list/categories.js';
+// copy of the app's categories.js (keep identical: supabase/tests checks it; redeploy after changing)
+import { guess, stripNorm } from './categories.js';
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
 const secretKey = (() => {
