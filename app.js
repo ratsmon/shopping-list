@@ -307,7 +307,6 @@ function enqueue(op) {
     op.ids = op.ids.filter(id => !unsent.has(id));
   }
   if (op.k !== 'del' || op.ids.length) S.outbox.push(op);
-  if (op.t === 'entries') gtSoon();
   kick();
 }
 function kick() { saveOutbox(); flush(); }
@@ -333,6 +332,7 @@ function flush() {
       const op = S.outbox[0]; op.busy = true;
       try {
         if (await send(op)) merged = true;
+        if (op.t === 'entries') gtDirty = true;
         S.outbox.shift(); saveOutbox(); retryMs = 2000;
         if (S.offline && S.channel?.state === 'joined') setOffline(false);
       } catch (err) {
@@ -350,6 +350,7 @@ function flush() {
       }
     }
     renderSync();
+    if (gtDirty && !S.outbox.length) { gtDirty = false; gtPush(); }
     if (merged && !S.outbox.length) refresh();
   })().finally(() => { flushing = null; });
   return flushing;
@@ -829,21 +830,30 @@ async function gtCall(action, body = {}) {
   if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch {} const e = new Error(msg); e.code = msg; throw e; }
   return data;
 }
-let gtTimer = null, gtBusy = false;
-async function gtSync({ force = false } = {}) {
+let gtTimer = null, gtBusy = false, gtAgain = false, gtDirty = false, gtPushT = null;
+// push: our own change just reached the server, so sync now instead of waiting for the next poll
+async function gtSync({ force = false, push = false, retry = 0 } = {}) {
   clearTimeout(gtTimer); gtTimer = null;
   if (S.demo || !S.hid || !S.authed || S.offline || navigator.onLine === false || document.visibilityState === 'hidden') return;
   const st = gtState.get(S.hid) || {}; gtState.set(S.hid, st);
   if (st.none && !force) return;
   const wait = (st.at || 0) + 20_000 - Date.now();
-  if (wait > 0 && !force) { gtTimer = setTimeout(gtSync, wait); return; }
-  if (gtBusy) return;
+  if (wait > 0 && !force && !push) { gtTimer = setTimeout(gtSync, wait); return; }
+  if (gtBusy) { if (push) gtAgain = true; return; } // a sync is running: go again right after it
   gtBusy = true; st.at = Date.now();
-  try { const r = await gtCall('sync', force ? { force: true } : {}); st.none = !r?.links; }
+  let skipped = false;
+  try {
+    const r = await gtCall('sync', force ? { force: true } : push ? { push: true } : {});
+    st.none = !r?.links; skipped = (r?.results || []).some(x => x.skipped);
+  }
   catch (e) { if (e.code === 'not-configured' || e.code === 'not a member') st.none = true; console.warn('voice sync', e.message); }
   finally { gtBusy = false; }
+  if (gtAgain) { gtAgain = false; return gtSync({ push: true }); }
+  // another phone was syncing the same link at that moment: try again shortly so the change still goes out
+  if (push && skipped && retry < 2) { clearTimeout(gtPushT); gtPushT = setTimeout(() => gtSync({ push: true, retry: retry + 1 }), 4000); }
 }
-function gtSoon() { const st = gtState.get(S.hid); if (st && !st.none && !gtTimer) gtTimer = setTimeout(gtSync, 5000); }
+// a short pause lets a burst of taps (ticking several items) go out as one sync
+function gtPush() { const st = gtState.get(S.hid); if (st?.none) return; clearTimeout(gtPushT); gtPushT = setTimeout(() => gtSync({ push: true }), 800); }
 setInterval(() => { if (document.visibilityState === 'visible') gtSync(); }, GT_EVERY);
 
 const ago = iso => {

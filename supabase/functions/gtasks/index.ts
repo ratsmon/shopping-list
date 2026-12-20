@@ -24,6 +24,7 @@ const APP_URL = 'https://ratsmon.github.io/shopping-list/';
 const SCOPE = 'https://www.googleapis.com/auth/tasks';
 const API = 'https://tasks.googleapis.com/tasks/v1';
 const THROTTLE_MS = 20_000; // two phones open at once: only one of them syncs a given link
+const PUSH_MS = 3000; // a change made in the app syncs right away, but not on top of a sync that's still running
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -390,7 +391,7 @@ async function handle(req: Request) {
       const results: any[] = [];
       for (const { user_id } of ls) {
         // claim it, so two open phones don't both import the same new task
-        const cut = new Date(Date.now() - (body.force ? 3000 : THROTTLE_MS)).toISOString();
+        const cut = new Date(Date.now() - (body.force || body.push ? PUSH_MS : THROTTLE_MS)).toISOString();
         const claimed = must(await db.from('gtasks_links').update({ sync_at: new Date().toISOString() }).eq('user_id', user_id).or(`sync_at.is.null,sync_at.lt."${cut}"`).select('*')) as any[];
         if (!claimed.length) { results.push({ user_id, skipped: true }); continue; }
         try { results.push({ user_id, ...(await syncLink(claimed[0])) }); }
