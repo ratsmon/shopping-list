@@ -132,6 +132,7 @@ export async function syncLink(link: any) {
   const token = await tokenFor(link);
   const listId = await targetList(link);
   if (!listId || !link.tasklist_id) return { added: 0 };
+  if (link.note_task_id) return syncNote(link, token, listId);
   const hid = link.household_id, who = link.user_id;
   const tl = encodeURIComponent(link.tasklist_id);
   let tasks: any[];
@@ -224,6 +225,74 @@ export async function syncLink(link: any) {
   return { added };
 }
 
+// ---------- note mode ----------
+// Google Assistant only writes to the main Tasks list, so there the shopping list is one task
+// ("Grocery list") whose notes hold one item per line. We mirror our list's open items into that text.
+// The map remembers which of our rows were in the note last time we wrote it, so a line the person
+// deleted reads as "remove", and a line we haven't seen reads as "add".
+export async function syncNote(link: any, token: string, listId: string) {
+  const hid = link.household_id, who = link.user_id;
+  const path = `/lists/${encodeURIComponent(link.tasklist_id)}/tasks/${encodeURIComponent(link.note_task_id)}`;
+  let task: any;
+  try { task = await google(token, path); }
+  catch (e) { if (e instanceof HttpError && e.status === 404) task = null; else throw e; }
+  if (!task || task.deleted) { await db.from('gtasks_links').update({ note_task_id: null, tasklist_id: null, last_error: 'list-gone' }).eq('user_id', who); throw new HttpError(409, 'list-gone'); }
+  const items = must(await db.from('items').select('id, name, norm').eq('household_id', hid)) as Item[];
+  const entries = new Map((must(await db.from('entries').select('id, item_id, status, qty, updated_at, created_at').eq('list_id', listId)) as any[]).map(e => [e.id, e]));
+  const mapped = new Set((must(await db.from('gtasks_map').select('entry_id').eq('user_id', who)) as any[]).map(m => m.entry_id));
+  let added = 0;
+  const setEntry = async (e: any, patch: any) => { Object.assign(e, patch); must(await db.from('entries').update({ ...patch, updated_by: who }).eq('id', e.id)); };
+  const lineFor = (e: any) => taskTitle(items.find(i => i.id === e.item_id)?.name || '', e.qty);
+
+  const before = String(task.notes || '');
+  const inNote: string[] = []; // entry ids, in the note's order
+  for (const raw of splitTitle(before)) {
+    const { name, qty } = parseLine(raw);
+    if (!name) continue;
+    let it = findItem(items, name);
+    let e = it ? [...entries.values()].find(x => x.item_id === it!.id) : undefined;
+    if (!(e && mapped.has(e.id))) { // a line we didn't write: someone said it to Google
+      if (!it) {
+        const row = { household_id: hid, name, norm: stripNorm(name), category: guess(name).category, labels: [] };
+        const ins = await db.from('items').insert(row).select('id, name, norm').single();
+        it = ins.error?.code === '23505' ? must(await db.from('items').select('id, name, norm').eq('household_id', hid).eq('norm', row.norm).single()) : must(ins);
+        items.push(it!);
+      }
+      if (e) {
+        if (e.status === 'done') { await setEntry(e, { status: 'needed', ...(qty ? { qty } : {}) }); added++; }
+        else if (qty && qty !== e.qty) await setEntry(e, { qty });
+      } else {
+        const ins = await db.from('entries').insert({ list_id: listId, item_id: it!.id, household_id: hid, status: 'needed', qty, updated_by: who }).select('id, item_id, status, qty, updated_at, created_at').single();
+        e = ins.error?.code === '23505' ? must(await db.from('entries').select('id, item_id, status, qty, updated_at, created_at').eq('list_id', listId).eq('item_id', it!.id).single()) : must(ins);
+        entries.set(e.id, e); added++;
+      }
+    }
+    if (e && !inNote.includes(e.id)) inNote.push(e.id);
+  }
+  // lines deleted from the note: take them off our list (unless already ticked)
+  for (const id of mapped) if (!inNote.includes(id)) {
+    const e = entries.get(id);
+    if (e && e.status !== 'done') { must(await db.from('entries').delete().eq('id', id)); entries.delete(id); }
+  }
+  // the note should now read: what's still open, keeping the note's order, then new rows from the app
+  const open = (id: string) => { const e = entries.get(id); return e && e.status !== 'done'; };
+  const keep = inNote.filter(open);
+  const fresh = [...entries.values()].filter(e => e.status !== 'done' && !keep.includes(e.id) && items.some(i => i.id === e.item_id))
+    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))).map(e => e.id);
+  const want = [...keep, ...fresh];
+  const text = want.map(id => lineFor(entries.get(id))).join('\n');
+  if (text.trim() !== before.trim()) {
+    const now = await google(token, path); // Assistant may have just added a line: don't overwrite it, catch it next time
+    if (String(now?.notes || '') !== before) return { added, retry: true };
+    await google(token, path, { method: 'PATCH', body: JSON.stringify({ notes: text }) });
+  }
+  must(await db.from('gtasks_map').delete().eq('user_id', who));
+  if (want.length) must(await db.from('gtasks_map').insert(want.map(id => ({ user_id: who, task_id: 'n:' + id, entry_id: id, done: false }))));
+  await db.from('gtasks_links').update({ last_ok: new Date().toISOString(), last_error: null }).eq('user_id', who);
+  return { added };
+}
+const NOTE_RX = /grocer|shopping|קניות|קניה|סופר|מצרכים|רשימת/i;
+
 // ---------- actions ----------
 async function userFrom(req: Request) {
   const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -240,7 +309,7 @@ async function myLink(uid: string) {
   if (!l) throw new HttpError(404, 'not linked');
   return l;
 }
-const publicLink = (l: any, uid: string) => ({ mine: l.user_id === uid, user_id: l.user_id, household_id: l.household_id, list_id: l.list_id, tasklist_title: l.tasklist_title, linked: !!l.refresh_token, ready: !!(l.refresh_token && l.tasklist_id), last_ok: l.last_ok, last_error: l.last_error });
+const publicLink = (l: any, uid: string) => ({ mine: l.user_id === uid, user_id: l.user_id, household_id: l.household_id, list_id: l.list_id, tasklist_title: l.tasklist_title, note: !!l.note_task_id, linked: !!l.refresh_token, ready: !!(l.refresh_token && l.tasklist_id), last_ok: l.last_ok, last_error: l.last_error });
 
 async function handle(req: Request) {
   const path = new URL(req.url).pathname;
@@ -268,22 +337,36 @@ async function handle(req: Request) {
       const l = await myLink(user.id);
       const b = await google(await tokenFor(l), '/users/@me/lists?maxResults=100');
       const lists = (b?.items || []).map((x: any) => ({ id: x.id, title: x.title }));
-      return json({ lists, suggested: suggestList(lists), current: l.tasklist_id });
+      // tasks in the main list that look like a shopping note (where Google Assistant writes)
+      const main = await google(await tokenFor(l), '/lists/@default/tasks?showCompleted=false&maxResults=100');
+      const def = await google(await tokenFor(l), '/users/@me/lists/@default');
+      const notes = (main?.items || []).filter((t: any) => NOTE_RX.test(t.title || '')).map((t: any) => ({ id: t.id, title: t.title, lines: splitTitle(t.notes || '').length }));
+      return json({ lists, suggested: suggestList(lists), current: l.note_task_id ? null : l.tasklist_id, notes, currentNote: l.note_task_id, mainTitle: def?.title || '' });
     }
     case 'choose': {
       const l = await myLink(user.id);
       const token = await tokenFor(l);
-      let id = body.tasklist_id, title = '';
-      if (!id) {
+      let id = body.tasklist_id, title = '', noteId: string | null = null;
+      if (body.note_task_id || body.create_note) { // a note in the main list
+        id = (await google(token, '/users/@me/lists/@default'))?.id;
+        if (body.note_task_id) title = (await google(token, `/lists/${encodeURIComponent(id)}/tasks/${encodeURIComponent(body.note_task_id)}`))?.title || '';
+        else {
+          title = String(body.create_note).trim().slice(0, 100);
+          if (!title) throw new HttpError(400, 'name needed');
+          const t = await google(token, `/lists/${encodeURIComponent(id)}/tasks`, { method: 'POST', body: JSON.stringify({ title, notes: '' }) });
+          body.note_task_id = t.id; title = t.title;
+        }
+        noteId = body.note_task_id;
+      } else if (!id) {
         title = String(body.create_title || '').trim().slice(0, 100);
         if (!title) throw new HttpError(400, 'name needed');
         const r = await google(token, '/users/@me/lists', { method: 'POST', body: JSON.stringify({ title }) });
         id = r.id; title = r.title;
       } else title = (await google(token, `/users/@me/lists/${encodeURIComponent(id)}`))?.title || '';
       if (body.list_id) { const ok = must(await db.from('lists').select('id').eq('id', body.list_id).eq('household_id', l.household_id).maybeSingle()); if (!ok) throw new HttpError(400, 'bad list'); }
-      if (id !== l.tasklist_id || (body.list_id || null) !== l.list_id) await db.from('gtasks_map').delete().eq('user_id', user.id);
-      Object.assign(l, { tasklist_id: id, tasklist_title: title, list_id: body.list_id || null, sync_at: new Date().toISOString() });
-      must(await db.from('gtasks_links').update({ tasklist_id: id, tasklist_title: title, list_id: l.list_id, sync_at: l.sync_at, last_error: null }).eq('user_id', user.id));
+      if (id !== l.tasklist_id || noteId !== (l.note_task_id || null) || (body.list_id || null) !== l.list_id) await db.from('gtasks_map').delete().eq('user_id', user.id);
+      Object.assign(l, { tasklist_id: id, tasklist_title: title, note_task_id: noteId, list_id: body.list_id || null, sync_at: new Date().toISOString() });
+      must(await db.from('gtasks_links').update({ tasklist_id: id, tasklist_title: title, note_task_id: noteId, list_id: l.list_id, sync_at: l.sync_at, last_error: null }).eq('user_id', user.id));
       const res = await syncLink(l);
       return json({ ok: true, ...res, link: publicLink(l, user.id) });
     }

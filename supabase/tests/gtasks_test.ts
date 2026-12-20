@@ -45,7 +45,7 @@ class Q {
 M._setDb({ from: (t: string) => new Q(t) });
 
 // fake Google Tasks
-const G: Row[] = []; let gid = 0; let calls = 0;
+const G: Row[] = []; let gid = 0; let calls = 0; let onPatch: ((t: Row) => void) | null = null;
 globalThis.fetch = (async (url: string, init: any = {}) => {
   calls++;
   const u = new URL(url), m = init.method || 'GET';
@@ -55,7 +55,8 @@ globalThis.fetch = (async (url: string, init: any = {}) => {
   if (m === 'GET' && p.endsWith('/tasks')) return J({ items: G.map(x => ({ ...x })) });
   if (m === 'POST' && p.endsWith('/tasks')) { const b = JSON.parse(init.body); const t = { id: 't' + ++gid, title: b.title, status: 'needsAction', updated: now() }; G.push(t); return J(t); }
   const id = decodeURIComponent(p.split('/').pop()!); const t = G.find(x => x.id === id);
-  if (m === 'PATCH') { const b = JSON.parse(init.body); Object.assign(t!, { status: b.status, updated: now() }); return J(t); }
+  if (m === 'GET') return t ? J({ ...t }) : J({ error: { message: 'nf' } }, 404);
+  if (m === 'PATCH') { const b = JSON.parse(init.body); Object.assign(t!, b, { updated: now() }); if (onPatch) onPatch(t); return J(t); }
   if (m === 'DELETE') { G.splice(G.indexOf(t!), 1); return J(null, 204); }
   throw new Error('unexpected ' + m + ' ' + url);
 }) as any;
@@ -67,7 +68,7 @@ T.lists.push({ id: L, household_id: H, is_default: true, created_at: '1' }, { id
 T.items.push({ id: 'i-milk', household_id: H, name: 'חלב', norm: 'חלב' }, { id: 'i-tom', household_id: H, name: 'עגבניות', norm: 'עגבניות' });
 T.entries.push({ id: 'e-milk', list_id: L, item_id: 'i-milk', household_id: H, status: 'done', qty: null, updated_at: now() });
 T.entries.push({ id: 'e-bread', list_id: L, item_id: 'i-bread', household_id: H, status: 'needed', qty: null, updated_at: now() });
-T.items.push({ id: 'i-bread', household_id: H, name: 'לחם', norm: 'לחם' });
+T.items.push({ id: 'i-bread', household_id: H, name: 'לחם', norm: 'לחמ' });
 const link = { user_id: ROY, household_id: H, list_id: null, tasklist_id: 'TL', refresh_token: 'rt' };
 T.gtasks_links.push(link);
 const ent = (item: string) => T.entries.find(e => e.item_id === item && e.list_id === L);
@@ -132,3 +133,47 @@ const q = new Q('gtasks_links'); q.or(`sync_at.is.null,sync_at.lt."2026-12-20T09
 assert(q.f[0]({ sync_at: '2026-12-20T08:00:00.000Z' }) && !q.f[0]({ sync_at: '2026-12-20T09:30:00.000Z' }), 'claim filter parses quoted time');
 const here = new URL('.', import.meta.url);
 assert(Deno.readTextFileSync(new URL('../../categories.js', here)) === Deno.readTextFileSync(new URL('../functions/gtasks/categories.js', here)), "function's categories.js matches the app's");
+
+// ---------- note mode: one "Grocery list" task in the main list, items as lines of its notes ----------
+{
+  T.gtasks_map = []; G.length = 0;
+  const L3 = 'L3'; T.lists.push({ id: L3, household_id: H, is_default: false, created_at: '3' });
+  T.entries.push({ id: 'n-bread', list_id: L3, item_id: 'i-bread', household_id: H, status: 'needed', qty: '2', updated_at: now(), created_at: '1' });
+  T.entries.push({ id: 'n-milk', list_id: L3, item_id: 'i-milk', household_id: H, status: 'done', qty: null, updated_at: now(), created_at: '0' });
+  const note = { id: 'NOTE', title: 'Grocery list', notes: '', status: 'needsAction', updated: now() }; G.push(note);
+  T.gtasks_links[0] = { ...T.gtasks_links[0], list_id: L3, tasklist_id: 'MAIN', note_task_id: 'NOTE' };
+  const nent = (item: string) => T.entries.find(e => e.item_id === item && e.list_id === L3);
+  const lines = () => note.notes.split('\n').filter(Boolean);
+  await sync();
+  assert(note.notes === 'לחם ×2', 'empty note gets our open items (ticked ones left out)');
+  note.notes += '\nmilk\nחלב\n3 apples'; // Assistant appends
+  await sync();
+  assert(nent('i-milk').status === 'needed', 'note line revives a ticked item');
+  const apples = T.items.find(i => i.norm === 'apples'); assert(apples && nent(apples.id)?.qty === '3', 'new note line → new item with qty');
+  assert(lines().length === lines().filter((v, i, a) => a.indexOf(v) === i).length, 'no duplicate lines');
+  assert(lines()[0] === 'לחם ×2' && lines().includes('חלב') && lines().includes('apples ×3'), 'note rewritten clean: ' + JSON.stringify(lines()));
+  // ticked in the app → line disappears
+  nent('i-bread').status = 'done'; nent('i-bread').updated_at = now();
+  await sync();
+  assert(!lines().some(l => l.startsWith('לחם')), 'ticked in app → line removed from note');
+  // line deleted in the note → removed from our list
+  note.notes = lines().filter(l => !l.startsWith('apples')).join('\n');
+  await sync();
+  assert(!nent(apples.id), 'line deleted in note → removed from app list');
+  // added in app → appended
+  T.entries.push({ id: 'n-tom', list_id: L3, item_id: 'i-tom', household_id: H, status: 'needed', qty: null, updated_at: now(), created_at: '9' });
+  await sync();
+  assert(lines().at(-1) === 'עגבניות', 'added in app → appended to note');
+  // Assistant writes while we sync: we don't overwrite, and pick it up next time
+  T.entries.find(e => e.id === 'n-tom').status = 'done';
+  const realGet = globalThis.fetch; let raced = false;
+  globalThis.fetch = (async (url: string, init: any = {}) => { const r = await realGet(url, init); if (!raced && (init.method || 'GET') === 'GET' && url.endsWith('/NOTE') && calls > 0) { /* second GET of this round */ } return r; }) as any;
+  let gets = 0; globalThis.fetch = (async (url: string, init: any = {}) => { if ((init.method || 'GET') === 'GET' && url.endsWith('/tasks/NOTE') && ++gets === 2) note.notes += '\nbananas'; return realGet(url, init); }) as any;
+  const r = await sync();
+  assert(r.retry && note.notes.endsWith('bananas'), 'concurrent Assistant add is not overwritten');
+  globalThis.fetch = realGet;
+  await sync();
+  const ban = T.items.find(i => i.norm === 'bananas');
+  assert(ban && nent(ban.id) && lines().includes('bananas') && !lines().includes('עגבניות'), 'next sync picks it up and applies the app tick');
+}
+console.log('note mode passed');

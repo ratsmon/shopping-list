@@ -862,7 +862,7 @@ async function gtSheet({ pick = false, instant = false } = {}) {
   }
   if (pick || !mine.ready) return gtPicker(body, mine);
   body.innerHTML = `${gtDemo(mine.tasklist_title)}
-    <div class="gt-pair"><div><small class="muted">Google Tasks</small><b><bdi>${esc(mine.tasklist_title)}</bdi></b></div><span class="gt-sw">⇄</span><div><small class="muted">${esc(t().appName)}</small><b><bdi>${esc(listName(mine.list_id))}</bdi></b></div></div>
+    <div class="gt-pair"><div><small class="muted">Google Tasks${mine.note ? ' · ' + esc(t().gtNoteTag) : ''}</small><b><bdi>${esc(mine.tasklist_title)}</bdi></b></div><span class="gt-sw">⇄</span><div><small class="muted">${esc(t().appName)}</small><b><bdi>${esc(listName(mine.list_id))}</bdi></b></div></div>
     <p class="muted small">${t().gtHow}</p>
     <p class="muted small">${t().gtLast}: ${esc(ago(mine.last_ok))}</p>
     ${mine.last_error ? `<p class="warn-text">${esc(mine.last_error === 'reconnect' ? t().gtReconnect : mine.last_error === 'list-gone' ? t().gtListGone : t().error)}</p>` : ''}${via}
@@ -872,24 +872,32 @@ async function gtSheet({ pick = false, instant = false } = {}) {
 async function gtPicker(body, mine) {
   let r;
   try { r = await gtCall('lists'); } catch (e) { body.innerHTML = `<p class="warn-text">${esc(e.code === 'reconnect' ? t().gtReconnect : t().error)}</p><div class="sheet-foot"><button class="primary" data-act="gtConnect">${t().gtConnect}</button></div>`; return; }
-  const cur = r.current || r.suggested;
+  // Google Assistant only writes to the main list, so a note there ("Grocery list") is the first choice
+  const notes = r.notes || [];
+  const cur = r.currentNote ? 'note:' + r.currentNote : r.current ? 'list:' + r.current : notes[0] ? 'note:' + notes[0].id : 'newnote';
   const ours = S.lists.find(l => l.id === mine.list_id) || S.lists.find(l => l.is_default) || S.lists[0];
-  body.innerHTML = `<label>${t().gtPick}</label>
-    <div class="gt-lists">${r.lists.map(l => `<label class="gt-opt"><input type="radio" name="gtl" value="${esc(l.id)}" ${l.id === cur ? 'checked' : ''}><span class="grow">${esc(l.title)}</span>${l.id === r.suggested ? `<small class="ptag new">${t().gtSuggested}</small>` : ''}</label>`).join('')}
-      <label class="gt-opt"><input type="radio" name="gtl" value="" ${cur ? '' : 'checked'}><span class="gt-newlbl">${t().gtNew}:</span><input id="gtNew" class="grow" value="${esc(t().gtNewName)}" dir="auto"></label></div>
-    ${r.lists.length ? '' : `<p class="muted small">${t().gtNoLists}</p>`}
+  const opt = (v, inner) => `<label class="gt-opt"><input type="radio" name="gtl" value="${esc(v)}" ${v === cur ? 'checked' : ''}>${inner}</label>`;
+  body.innerHTML = `<label>${t().gtNoteHead(r.mainTitle || 'My Tasks')}</label>
+    <div class="gt-lists">${notes.map((n, i) => opt('note:' + n.id, `<span class="grow">${esc(n.title)}</span>${i === 0 ? `<small class="ptag new">${t().gtSuggested}</small>` : ''}`)).join('')}
+      ${opt('newnote', `<span class="gt-newlbl">${t().gtNewNote}:</span><input id="gtNewNote" class="grow" value="${esc(t().gtNoteName)}" dir="auto">`)}</div>
+    <details class="gt-more"${cur.startsWith('list:') ? ' open' : ''}><summary>${t().gtOrList}</summary>
+    <div class="gt-lists">${r.lists.map(l => opt('list:' + l.id, `<span class="grow">${esc(l.title)}</span>`)).join('')}
+      ${opt('newlist', `<span class="gt-newlbl">${t().gtNew}:</span><input id="gtNew" class="grow" value="${esc(t().gtNewName)}" dir="auto">`)}</div></details>
     <label>${t().gtInto}</label>
     <select id="gtOurs">${S.lists.map(l => `<option value="${l.id}" ${l.id === ours?.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>
     <div class="sheet-foot"><button class="primary" id="gtSave">${t().gtSave}</button></div>`;
-  $('#gtNew', body).addEventListener('focus', () => { $('input[name=gtl][value=""]', body).checked = true; });
+  $('#gtNew', body).addEventListener('focus', () => { $('input[name=gtl][value=newlist]', body).checked = true; });
+  $('#gtNewNote', body).addEventListener('focus', () => { $('input[name=gtl][value=newnote]', body).checked = true; });
   $('#gtSave', body).addEventListener('click', async ev => {
-    const btn = ev.currentTarget, tid = $('input[name=gtl]:checked', body)?.value || '';
-    const name = $('#gtNew', body).value.trim();
-    if (!tid && !name) return shake($('#gtNew', body));
+    const btn = ev.currentTarget, v = $('input[name=gtl]:checked', body)?.value || 'newnote';
+    const pick = {};
+    if (v.startsWith('note:')) pick.note_task_id = v.slice(5);
+    else if (v.startsWith('list:')) pick.tasklist_id = v.slice(5);
+    else { const inp = $(v === 'newnote' ? '#gtNewNote' : '#gtNew', body), name = inp.value.trim(); if (!name) return shake(inp); pick[v === 'newnote' ? 'create_note' : 'create_title'] = name; }
     const listId = $('#gtOurs', body).value;
     btn.disabled = true; btn.textContent = '…';
     try {
-      const res = await gtCall('choose', { tasklist_id: tid || null, create_title: tid ? null : name, list_id: (S.lists.find(l => l.is_default)?.id === listId) ? null : listId });
+      const res = await gtCall('choose', { ...pick, list_id: (S.lists.find(l => l.is_default)?.id === listId) ? null : listId });
       const st = gtState.get(S.hid) || {}; st.none = false; st.at = Date.now(); gtState.set(S.hid, st);
       buzz(); toast(t().gtSaved(res.added || 0));
       gtSheet({ instant: true });
