@@ -185,14 +185,18 @@ function grams(txt) {
   const m = String(txt || '').replace(/,/g, '.').match(/(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(ק["״']{0,2}ג|קילו|kg|ליטר|liter|litre|l(?![a-z])|גרם|גר|ג['׳]|gr|g(?![a-z])|מ["״']{0,2}ל|ml)/i);
   return m && (+m[1] || 1) * m[2] * (/^(ק|k|l)/i.test(m[3]) ? 1000 : 1);
 }
-// How many units to pay for: "2" and "3 קופסאות" are counts, a range counts its top ("1–2" → 2), and a
-// weight is rounded up to whole packs when the pack size is known. Anything else is one unit.
+// single units inside one priced pack: "3×400 גרם" → 3
+const packOf = it => +(String(it?.price_info?.size || '').match(/^(\d+)\s*[x×]/i)?.[1] || 1);
+const PACK_WORD = /^(מארז|חביל|אריז|שלישי|רביעי|שישי|pack|case|box)/i;
+// How many priced units (packs) to pay for. "2" and "3 קופסאות" count single units, a range counts its top
+// ("1–2" → 2), and both counts and weights are rounded up to whole packs when the pack size is known:
+// 6 cans sold in threes are 2 packs. "2 מארזים" already counts packs. Anything else is one.
 function units(qty, it) {
   const q = String(qty || '').trim().replace(/(\d),(\d)/g, '$1.$2');
   const m = q.match(/(\d+(?:\.\d+)?)(?:\s*[-–]\s*(\d+(?:\.\d+)?))?\s*(.*)/); if (!m) return 1;
   const n = +(m[2] || m[1]);
   if (grams(n + ' ' + m[3].split(/\s/)[0])) { const pack = grams(it?.price_info?.size); return pack ? Math.max(1, Math.ceil(grams(n + ' ' + m[3]) / pack - 1e-9)) : 1; }
-  return /^(ס["״']{0,2}מ|cm|%)/i.test(m[3]) ? 1 : n;
+  return /^(ס["״']{0,2}מ|cm|%)/i.test(m[3]) ? 1 : packOf(it) > 1 && n && !PACK_WORD.test(m[3]) ? Math.ceil(n / packOf(it) - 1e-9) : n;
 }
 // what an entry costs under a label; a price checked at one store doesn't count for another store's label
 function costOf(e, label) {
@@ -753,7 +757,7 @@ function itemSheet(itemId, entryId, { child, instant, bare } = {}) {
     ${e ? `<div class="seg">${['needed', 'pending', 'done'].map(s => `<button class="${e.status === s ? 'on' : ''}" data-act="status" data-v="${s}">${drawn(s)} ${{ needed: t().sNeeded, pending: t().sPending, done: t().sDone }[s]}</button>`).join('')}</div>
     <div class="row2"><label class="qtyl">${t().qty}<span class="stepper"><button type="button" class="minus" data-act="qtyStep" data-v="-1" aria-label="−" ${e.qty ? '' : 'disabled'}>−</button><input id="iqty" value="${esc(e.qty || '')}" inputmode="decimal"><button type="button" class="plus" data-act="qtyStep" data-v="1" aria-label="+">+</button></span></label>
       <label class="grow">${t().note}<input id="inote" value="${esc(e.note || '')}" placeholder="${t().notePh}"></label></div>` : ''}
-    ${hasPrices() ? `<div class="row2 pricerow"><label>${t().price}<input id="iprice" value="${it.price ?? ''}" inputmode="decimal" placeholder="₪"></label><span class="pinfo"><b id="ptotal"></b>${priceSource(it)}</span></div>` : ''}
+    ${hasPrices() ? `<div class="row2 pricerow"><label>${packOf(it) > 1 ? t().packPrice : t().price}<input id="iprice" value="${it.price ?? ''}" inputmode="decimal" placeholder="₪"></label><span class="pinfo"><b id="ptotal"></b>${priceSource(it)}</span></div>` : ''}
     ${showLabels ? `<label>${t().labels}</label>
     <div class="chips" id="ilabels">${mine.map(l => `<button class="chip on" data-act="unlabel" data-v="${esc(l)}">${drawn('tag')} ${esc(l)} ✕</button>`).join('')}
       ${allLabels.map(l => `<button class="chip" data-act="label" data-v="${esc(l)}">+ ${esc(l)}</button>`).join('')}</div>
@@ -776,9 +780,9 @@ function itemSheet(itemId, entryId, { child, instant, bare } = {}) {
     }, child, instant, bare,
   });
   el.dataset.item = itemId; el.dataset.entry = entryId || '';
-  const total = () => { // "×2 = ₪67.40", follows the amount and price while they're edited
+  const total = () => { // "×2 = ₪67.40" or "2 מארזים של 3 = ₪23.20", follows the amount and price while they're edited
     const out = $('#ptotal', el), n = units($('#iqty', el)?.value, it), p = parsePrice($('#iprice', el)?.value);
-    if (out) out.textContent = p && n !== 1 ? `×${n} = ${money(p * n)}` : '';
+    if (out) out.textContent = !p ? '' : packOf(it) > 1 ? `${t().packs(n, packOf(it))} = ${money(p * n)}` : n !== 1 ? `×${n} = ${money(p * n)}` : '';
   };
   el.addEventListener('input', total); total();
   $('#labelForm', el)?.addEventListener('submit', ev => { ev.preventDefault(); const v = $('#newLabel', el).value.trim(); if (v) setLabels(it, [...new Set([...curLabels(it, entryId), v])], entryId); });
@@ -798,7 +802,7 @@ function savePrice(el, it) {
   const inp = $('#iprice', el); if (!inp) return;
   const price = parsePrice(inp.value);
   if (price === undefined) return; // not a price: keep the old one
-  if (price !== (it.price ?? null)) change('items', it, { price, price_info: null });
+  if (price !== (it.price ?? null)) change('items', it, { price, price_info: price != null && it.price_info?.size ? { size: it.price_info.size } : null }); // still the same pack
 }
 // Long press on a label: what its items on this list cost right now.
 function labelSheet(label) {
@@ -810,7 +814,7 @@ function labelSheet(label) {
     const missing = open.filter(e => costOf(e, label) == null).length;
     const checked = open.filter(e => costOf(e, label) != null).map(e => S.items.get(e.item_id).price_info?.at).filter(Boolean).sort()[0]; // the oldest check
     const row = e => { const it = S.items.get(e.item_id), c = costOf(e, label);
-      return `<button class="krow" data-act="priceItem" data-id="${e.id}"><span class="em">${emojiFor(it)}</span><span class="grow">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}</span>${c == null ? `<small class="muted">${t().noPrice}</small>` : `<b>${money(c)}</b>`}</button>`; };
+      return `<button class="krow" data-act="priceItem" data-id="${e.id}"><span class="em">${emojiFor(it)}</span><span class="grow">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}${c != null && packOf(it) > 1 ? ` <small class="muted">${t().packs(units(e.qty, it), packOf(it))}</small>` : ''}</span>${c == null ? `<small class="muted">${t().noPrice}</small>` : `<b>${money(c)}</b>`}</button>`; };
     $('.ltotal', el).innerHTML = `<p class="bigsum">${money(sum(open))}</p>
       <p class="muted center">${t().labelLeft(open.length)}${missing ? ` · ${t().missingPrices(missing)}` : ''}</p>
       <div class="klist">${open.map(row).join('')}</div>
