@@ -142,6 +142,7 @@ async function mergeDuplicates() {
       }
       const labels = [...new Set([...(win.labels || []), ...(lo.labels || [])])];
       if (labels.length !== (win.labels || []).length) change('items', win, { labels });
+      if (win.price == null && lo.price != null) change('items', win, { price: lo.price, price_info: lo.price_info ?? null });
       S.items.delete(lo.id); remove('items', [lo.id]);
       changed = true;
     }
@@ -174,6 +175,20 @@ function setEntryLabels(on) { S.entryLabels = on; localStorage.setItem('entryLab
 function labelsOf(e) { return (S.entryLabels ? e.labels : S.items.get(e.item_id)?.labels) || []; }
 // every label used anywhere in the household, for suggestions
 function knownLabels() { return [...new Set(S.entryLabels ? [...S.entries.values()].flatMap(e => e.labels || []) : [...S.items.values()].flatMap(i => i.labels || []))]; }
+// ---------- prices ----------
+// items.price is the price of one unit; items.price_info says where it came from ({ store, size, url, at })
+// and is empty for a price typed in by hand. Until the database has the column, prices stay out of the UI.
+const hasPrices = () => [...S.items.values()].some(i => 'price' in i);
+const money = n => '₪' + Number(n).toFixed(2);
+// a plain number multiplies the price; free text like "500 גרם" counts as one unit
+const units = e => { const q = String(e.qty || '').trim().replace(',', '.'); return /^\d+(\.\d+)?$/.test(q) ? +q : 1; };
+// what an entry costs under a label; a price checked at one store doesn't count for another store's label
+function costOf(e, label) {
+  const it = S.items.get(e.item_id);
+  if (it?.price == null || (it.price_info?.store && it.price_info.store !== label)) return null;
+  return it.price * units(e);
+}
+const shortDate = d => new Date(d).toLocaleDateString(S.lang === 'he' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'short' });
 function memberName(id) { return S.members.find(m => m.user_id === id)?.display_name || t().someone; }
 
 function subscribe() {
@@ -619,6 +634,7 @@ function tile(e) {
   return `<div class="tile ${e.status}" data-erase="${esc(t().erase)}" data-pend="${esc(e.status === 'pending' ? t().unpend : t().pend)}" data-act="edit" data-id="${e.id}">
     <button class="tickbtn" data-act="tick" data-id="${e.id}" aria-label="✓"><span class="box"></span></button>
     <span class="nm">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}
+      ${it.price != null ? `<small class="price">${money(it.price)}</small>` : ''}
       ${e.note ? `<small class="note">${esc(e.note)}</small>` : ''}
       ${labelsOf(e).length ? `<small class="lbls">${labelsOf(e).map(l => `<i>${esc(l)}</i>`).join('')}</small>` : ''}</span>
     ${who}
@@ -696,7 +712,7 @@ function sheet(html, { onClose, child, instant, onReveal, bare } = {}) {
   else if (cur) dismiss(cur, { instant });
   const wrap = document.createElement('div');
   wrap.className = 'sheet-wrap'; wrap.innerHTML = `<div class="sheet" role="dialog"><div class="grab"></div>${html}</div>`;
-  wrap.addEventListener('click', ev => { if (ev.target === wrap) closeSheet(); });
+  wrap.addEventListener('click', ev => { if (ev.target === wrap && !pressed) closeSheet(); }); // not the click that ends the long press that opened it
   wrap._onClose = onClose; wrap._onReveal = onReveal;
   document.body.appendChild(wrap);
   if (instant) wrap.classList.add('open', 'instant');
@@ -725,6 +741,7 @@ function itemSheet(itemId, entryId, { child, instant, bare } = {}) {
     ${e ? `<div class="seg">${['needed', 'pending', 'done'].map(s => `<button class="${e.status === s ? 'on' : ''}" data-act="status" data-v="${s}">${drawn(s)} ${{ needed: t().sNeeded, pending: t().sPending, done: t().sDone }[s]}</button>`).join('')}</div>
     <div class="row2"><label class="qtyl">${t().qty}<span class="stepper"><button type="button" class="minus" data-act="qtyStep" data-v="-1" aria-label="−" ${e.qty ? '' : 'disabled'}>−</button><input id="iqty" value="${esc(e.qty || '')}" inputmode="decimal"><button type="button" class="plus" data-act="qtyStep" data-v="1" aria-label="+">+</button></span></label>
       <label class="grow">${t().note}<input id="inote" value="${esc(e.note || '')}" placeholder="${t().notePh}"></label></div>` : ''}
+    ${hasPrices() ? `<div class="row2 pricerow"><label>${t().price}<input id="iprice" value="${it.price ?? ''}" inputmode="decimal" placeholder="₪"></label>${priceSource(it)}</div>` : ''}
     ${showLabels ? `<label>${t().labels}</label>
     <div class="chips" id="ilabels">${mine.map(l => `<button class="chip on" data-act="unlabel" data-v="${esc(l)}">${drawn('tag')} ${esc(l)} ✕</button>`).join('')}
       ${allLabels.map(l => `<button class="chip" data-act="label" data-v="${esc(l)}">+ ${esc(l)}</button>`).join('')}</div>
@@ -738,6 +755,7 @@ function itemSheet(itemId, entryId, { child, instant, bare } = {}) {
     onClose: () => {
       const nm = $('#iname', el)?.value.trim();
       if (nm && nm !== it.name) change('items', it, { name: nm, norm: stripNorm(nm) });
+      savePrice(el, it);
       if (e) {
         const q = $('#iqty', el).value.trim() || null, n = $('#inote', el).value.trim() || null;
         if (q !== (e.qty || null) || n !== (e.note || null)) setEntry(e, { qty: q, note: n });
@@ -747,6 +765,40 @@ function itemSheet(itemId, entryId, { child, instant, bare } = {}) {
   });
   el.dataset.item = itemId; el.dataset.entry = entryId || '';
   $('#labelForm', el)?.addEventListener('submit', ev => { ev.preventDefault(); const v = $('#newLabel', el).value.trim(); if (v) setLabels(it, [...new Set([...curLabels(it, entryId), v])], entryId); });
+}
+// where a looked-up price came from, e.g. "חישוק · 1 ק״ג · 23 Dec", linked to the product page
+function priceSource(it) {
+  const p = it.price_info; if (it.price == null || !p) return '';
+  const txt = esc([p.store, p.size, p.at && shortDate(p.at)].filter(Boolean).join(' · '));
+  return /^https:\/\//.test(p.url || '') ? `<a class="psource" href="${esc(p.url)}" target="_blank" rel="noopener">${txt}</a>` : `<span class="psource">${txt}</span>`;
+}
+function savePrice(el, it) {
+  const inp = $('#iprice', el); if (!inp) return;
+  const raw = inp.value.replace('₪', '').replace(',', '.').trim();
+  if (raw && !/^\d+(\.\d+)?$/.test(raw)) return; // not a price: keep the old one
+  const price = raw ? Math.round(+raw * 100) / 100 : null;
+  if (price !== (it.price ?? null)) change('items', it, { price, price_info: null });
+}
+// Long press on a label: what its items on this list cost right now.
+function labelSheet(label) {
+  const draw = () => {
+    const es = [...S.entries.values()].filter(e => e.list_id === S.listId && S.items.has(e.item_id) && labelsOf(e).includes(label))
+      .sort((a, b) => S.items.get(a.item_id).name.localeCompare(S.items.get(b.item_id).name, S.lang));
+    const open = es.filter(e => e.status !== 'done'), cart = es.filter(e => e.status === 'done');
+    const sum = xs => xs.reduce((n, e) => n + (costOf(e, label) ?? 0), 0);
+    const missing = open.filter(e => costOf(e, label) == null).length;
+    const checked = open.filter(e => costOf(e, label) != null).map(e => S.items.get(e.item_id).price_info?.at).filter(Boolean).sort()[0]; // the oldest check
+    const row = e => { const it = S.items.get(e.item_id), c = costOf(e, label);
+      return `<button class="krow" data-act="priceItem" data-id="${e.id}"><span class="em">${emojiFor(it)}</span><span class="grow">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}</span>${c == null ? `<small class="muted">${t().noPrice}</small>` : `<b>${money(c)}</b>`}</button>`; };
+    $('.ltotal', el).innerHTML = `<p class="bigsum">${money(sum(open))}</p>
+      <p class="muted center">${t().labelLeft(open.length)}${missing ? ` · ${t().missingPrices(missing)}` : ''}</p>
+      <div class="klist">${open.map(row).join('')}</div>
+      ${cart.length ? `<p class="muted cartsum">${drawn('check')} ${t().done}${sum(cart) ? ` · ${money(sum(cart))}` : ''}</p><div class="klist incart">${cart.map(row).join('')}</div>` : ''}
+      ${checked ? `<p class="muted center small">${t().pricesFrom(shortDate(checked))}</p>` : ''}`;
+  };
+  const el = sheet(`<h2>${drawn('tag')} ${esc(label)}</h2><div class="ltotal"></div>
+    <div class="sheet-foot"><span></span><button class="primary" data-act="closeSheet">${t().close}</button></div>`, { onReveal: draw });
+  draw();
 }
 // "Last bought 3 Dec · Dana": from the item's purchase stamp, or the newest ticked entry if it has none yet.
 function lastBought(it) {
@@ -767,7 +819,9 @@ function setLabels(it, labels, entryId) {
   savePending(); itemSheetSwap(it.id, entryId);
 }
 function savePending() {
-  const el = topWrap()?.firstChild; if (!el?.dataset.entry) return;
+  const el = topWrap()?.firstChild; if (!el) return;
+  const it = S.items.get(el.dataset.item); if (it) savePrice(el, it);
+  if (!el.dataset.entry) return;
   const e = S.entries.get(el.dataset.entry); if (!e) return;
   const q = $('#iqty', el).value.trim() || null, n = $('#inote', el).value.trim() || null;
   if (q !== (e.qty || null) || n !== (e.note || null)) setEntry(e, { qty: q, note: n });
@@ -1100,7 +1154,20 @@ function toast(msg, action) {
 }
 
 // ---------- events ----------
-let pressTimer, pressed = false, swipe = null;
+let pressTimer, pressed = false, swipe = null, pillAt = null;
+// a long press swallows the click that ends it, and nothing after that
+document.addEventListener('pointerdown', () => { pressed = false; }, true);
+document.addEventListener('pointerup', () => { if (pressed) setTimeout(() => { pressed = false; }, 50); }, true);
+app.addEventListener('pointerdown', ev => { // a tap on a label filters, a long press shows its total
+  const pill = ev.target.closest('.filters .pill'); if (!pill) return;
+  pressed = false; clearTimeout(pressTimer);
+  const label = pill.dataset.v; if (!label) return;
+  pillAt = { x: ev.clientX, y: ev.clientY };
+  pressTimer = setTimeout(() => { pressed = true; buzz(25); labelSheet(label); }, 480);
+});
+app.addEventListener('pointermove', ev => {
+  if (pillAt && Math.hypot(ev.clientX - pillAt.x, ev.clientY - pillAt.y) > 10) { pillAt = null; clearTimeout(pressTimer); }
+});
 app.addEventListener('pointerdown', ev => {
   const tl = ev.target.closest('.tile'); if (!tl || ev.target.closest('.dots, .tickbtn')) { if (tl) { pressed = false; clearTimeout(pressTimer); } if (tl) swipe = { tl, x: ev.clientX, y: ev.clientY, dx: 0, on: false, id: ev.pointerId }; return; }
   pressed = false; clearTimeout(pressTimer);
@@ -1124,7 +1191,7 @@ app.addEventListener('pointermove', ev => {
   swipe.tl.classList.toggle('from-left', dx > 0);
 });
 function endSwipe(ev) {
-  clearTimeout(pressTimer);
+  clearTimeout(pressTimer); pillAt = null;
   if (!swipe) return;
   const sw = swipe; swipe = null;
   if (!sw.on) return;
@@ -1162,7 +1229,7 @@ function restoreEntries(es) {
   back.forEach(e => S.entries.set(e.id, e)); render();
   insert('entries', back);
 }
-app.addEventListener('contextmenu', ev => { if (ev.target.closest('.tile')) ev.preventDefault(); });
+app.addEventListener('contextmenu', ev => { if (ev.target.closest('.tile, .filters .pill')) ev.preventDefault(); });
 
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-act]'); if (!b) return;
@@ -1196,7 +1263,9 @@ document.addEventListener('click', async ev => {
       break;
     }
     case 'edit': { if (pressed) { pressed = false; return; } ev.stopPropagation(); const e = S.entries.get(id); if (e) itemSheet(e.item_id, e.id); break; }
+    case 'priceItem': { const e = S.entries.get(id); if (e) itemSheet(e.item_id, e.id, { child: true }); break; }
     case 'filter': { // tap cycles: only this label → hide this label → off
+      if (pressed) { pressed = false; return; } // the end of a long press
       if (!v) S.filter.clear(); else { const m = S.filter.get(v); m === 'only' ? S.filter.set(v, 'hide') : m === 'hide' ? S.filter.delete(v) : S.filter.set(v, 'only'); }
       render(); break; }
     case 'toggleDone': S.showDone = !S.showDone; localStorage.setItem('showDone', S.showDone ? '1' : '0'); render(); break;
