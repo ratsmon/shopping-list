@@ -179,6 +179,7 @@ function knownLabels() { return [...new Set(S.entryLabels ? [...S.entries.values
 // items.price is the price of one unit; items.price_info says where it came from ({ store, size, url, at })
 // and is empty for a price typed in by hand. Until the database has the column, prices stay out of the UI.
 const hasPrices = () => [...S.items.values()].some(i => 'price' in i);
+const showPrices = () => localStorage.getItem('showPrices') === '1'; // on the main list; per device, off by default
 const money = n => '₪' + Number(n).toFixed(2);
 // "500 גרם", "1.5 ליטר", "3×400 גרם" → grams (or ml); null when it isn't a weight or volume
 function grams(txt) {
@@ -650,7 +651,7 @@ function tile(e) {
   return `<div class="tile ${e.status}" data-erase="${esc(t().erase)}" data-pend="${esc(e.status === 'pending' ? t().unpend : t().pend)}" data-act="edit" data-id="${e.id}">
     <button class="tickbtn" data-act="tick" data-id="${e.id}" aria-label="✓"><span class="box"></span></button>
     <span class="nm">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}
-      ${it.price != null ? `<small class="price">${money(it.price * units(e.qty, it))}</small>` : ''}
+      ${showPrices() && it.price != null ? `<small class="price">${money(it.price * units(e.qty, it))}</small>` : ''}
       ${e.note ? `<small class="note">${esc(e.note)}</small>` : ''}
       ${labelsOf(e).length ? `<small class="lbls">${labelsOf(e).map(l => `<i>${esc(l)}</i>`).join('')}</small>` : ''}</span>
     ${who}
@@ -889,6 +890,7 @@ function menuSheet(opts) {
       <div class="settings-group"${S.settingsOpen ? '' : ' hidden'}>
       <div class="theme-row">${drawn('moon')} <span>${t().theme}</span><div class="seg">${['auto', 'light', 'dark'].map(v => `<button class="${(localStorage.getItem('theme') || 'auto') === v ? 'on' : ''}" data-act="theme" data-v="${v}">${t()['theme' + v[0].toUpperCase() + v.slice(1)]}</button>`).join('')}</div></div>
       <div class="theme-row">${drawn('page')} <span>${t().paper}</span><div class="seg two">${['lined', 'plain'].map(v => `<button class="${(localStorage.getItem('paper') || 'lined') === v ? 'on' : ''}" data-act="paper" data-v="${v}">${t()['paper' + v[0].toUpperCase() + v.slice(1)]}</button>`).join('')}</div></div>
+      ${hasPrices() ? `<div class="theme-row">${drawn('coin')} <span>${t().listPrices}</span><div class="seg two">${['0', '1'].map(v => `<button class="${showPrices() === (v === '1') ? 'on' : ''}" data-act="showPrices" data-v="${v}">${v === '1' ? t().showDone : t().hideDone}</button>`).join('')}</div></div>` : ''}
       <div class="theme-row">${drawn('textsize')} <span>${t().fontSize}</span><div class="seg four">${[['s', .8], ['m', 1], ['l', 1.2], ['xl', 1.4]].map(([v, z]) => `<button class="${(localStorage.getItem('fontSize') || 'm') === v ? 'on' : ''}" data-act="fontSize" data-v="${v}" aria-label="${t()['fs' + v.toUpperCase()]}"><span class="aa" style="font-size:${z}rem">${S.lang === 'he' ? 'א' : 'A'}</span></button>`).join('')}</div></div>
       </div>
       ${S.households.length > 1 ? S.households.filter(h => h.id !== S.hid).map(h => `<button data-act="switchHH" data-id="${h.id}">${drawn('swap')} ${esc(h.name)}</button>`).join('') : ''}
@@ -1275,6 +1277,7 @@ document.addEventListener('click', async ev => {
     case 'resetOrder': setCatOrder(null); orderSheet({ instant: true }); break;
     case 'theme': localStorage.setItem('theme', v); applyTheme(); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); break;
     case 'settings': { S.settingsOpen = !S.settingsOpen; b.classList.toggle('open', S.settingsOpen); b.setAttribute('aria-expanded', S.settingsOpen); b.nextElementSibling.hidden = !S.settingsOpen; buzz(8); break; }
+    case 'showPrices': localStorage.setItem(act, v); render(); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); buzz(8); break;
     case 'paper': case 'fontSize': localStorage.setItem(act, v); applyLook(); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); buzz(8); break;
     case 'tick': {
       if (pressed) { pressed = false; return; }
