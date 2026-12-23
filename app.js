@@ -180,13 +180,25 @@ function knownLabels() { return [...new Set(S.entryLabels ? [...S.entries.values
 // and is empty for a price typed in by hand. Until the database has the column, prices stay out of the UI.
 const hasPrices = () => [...S.items.values()].some(i => 'price' in i);
 const money = n => '₪' + Number(n).toFixed(2);
-// a plain number multiplies the price; free text like "500 גרם" counts as one unit
-const units = e => { const q = String(e.qty || '').trim().replace(',', '.'); return /^\d+(\.\d+)?$/.test(q) ? +q : 1; };
+// "500 גרם", "1.5 ליטר", "3×400 גרם" → grams (or ml); null when it isn't a weight or volume
+function grams(txt) {
+  const m = String(txt || '').replace(/,/g, '.').match(/(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(ק["״']{0,2}ג|קילו|kg|ליטר|liter|litre|l(?![a-z])|גרם|גר|ג['׳]|gr|g(?![a-z])|מ["״']{0,2}ל|ml)/i);
+  return m && (+m[1] || 1) * m[2] * (/^(ק|k|l)/i.test(m[3]) ? 1000 : 1);
+}
+// How many units to pay for: "2" and "3 קופסאות" are counts, a range counts its top ("1–2" → 2), and a
+// weight is rounded up to whole packs when the pack size is known. Anything else is one unit.
+function units(qty, it) {
+  const q = String(qty || '').trim().replace(/(\d),(\d)/g, '$1.$2');
+  const m = q.match(/(\d+(?:\.\d+)?)(?:\s*[-–]\s*(\d+(?:\.\d+)?))?\s*(.*)/); if (!m) return 1;
+  const n = +(m[2] || m[1]);
+  if (grams(n + ' ' + m[3].split(/\s/)[0])) { const pack = grams(it?.price_info?.size); return pack ? Math.max(1, Math.ceil(grams(n + ' ' + m[3]) / pack - 1e-9)) : 1; }
+  return /^(ס["״']{0,2}מ|cm|%)/i.test(m[3]) ? 1 : n;
+}
 // what an entry costs under a label; a price checked at one store doesn't count for another store's label
 function costOf(e, label) {
   const it = S.items.get(e.item_id);
   if (it?.price == null || (it.price_info?.store && it.price_info.store !== label)) return null;
-  return it.price * units(e);
+  return it.price * units(e.qty, it);
 }
 const shortDate = d => new Date(d).toLocaleDateString(S.lang === 'he' ? 'he-IL' : 'en-GB', { day: 'numeric', month: 'short' });
 function memberName(id) { return S.members.find(m => m.user_id === id)?.display_name || t().someone; }
@@ -634,7 +646,7 @@ function tile(e) {
   return `<div class="tile ${e.status}" data-erase="${esc(t().erase)}" data-pend="${esc(e.status === 'pending' ? t().unpend : t().pend)}" data-act="edit" data-id="${e.id}">
     <button class="tickbtn" data-act="tick" data-id="${e.id}" aria-label="✓"><span class="box"></span></button>
     <span class="nm">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}
-      ${it.price != null ? `<small class="price">${money(it.price)}</small>` : ''}
+      ${it.price != null ? `<small class="price">${money(it.price * units(e.qty, it))}</small>` : ''}
       ${e.note ? `<small class="note">${esc(e.note)}</small>` : ''}
       ${labelsOf(e).length ? `<small class="lbls">${labelsOf(e).map(l => `<i>${esc(l)}</i>`).join('')}</small>` : ''}</span>
     ${who}
@@ -741,7 +753,7 @@ function itemSheet(itemId, entryId, { child, instant, bare } = {}) {
     ${e ? `<div class="seg">${['needed', 'pending', 'done'].map(s => `<button class="${e.status === s ? 'on' : ''}" data-act="status" data-v="${s}">${drawn(s)} ${{ needed: t().sNeeded, pending: t().sPending, done: t().sDone }[s]}</button>`).join('')}</div>
     <div class="row2"><label class="qtyl">${t().qty}<span class="stepper"><button type="button" class="minus" data-act="qtyStep" data-v="-1" aria-label="−" ${e.qty ? '' : 'disabled'}>−</button><input id="iqty" value="${esc(e.qty || '')}" inputmode="decimal"><button type="button" class="plus" data-act="qtyStep" data-v="1" aria-label="+">+</button></span></label>
       <label class="grow">${t().note}<input id="inote" value="${esc(e.note || '')}" placeholder="${t().notePh}"></label></div>` : ''}
-    ${hasPrices() ? `<div class="row2 pricerow"><label>${t().price}<input id="iprice" value="${it.price ?? ''}" inputmode="decimal" placeholder="₪"></label>${priceSource(it)}</div>` : ''}
+    ${hasPrices() ? `<div class="row2 pricerow"><label>${t().price}<input id="iprice" value="${it.price ?? ''}" inputmode="decimal" placeholder="₪"></label><span class="pinfo"><b id="ptotal"></b>${priceSource(it)}</span></div>` : ''}
     ${showLabels ? `<label>${t().labels}</label>
     <div class="chips" id="ilabels">${mine.map(l => `<button class="chip on" data-act="unlabel" data-v="${esc(l)}">${drawn('tag')} ${esc(l)} ✕</button>`).join('')}
       ${allLabels.map(l => `<button class="chip" data-act="label" data-v="${esc(l)}">+ ${esc(l)}</button>`).join('')}</div>
@@ -764,6 +776,11 @@ function itemSheet(itemId, entryId, { child, instant, bare } = {}) {
     }, child, instant, bare,
   });
   el.dataset.item = itemId; el.dataset.entry = entryId || '';
+  const total = () => { // "×2 = ₪67.40", follows the amount and price while they're edited
+    const out = $('#ptotal', el), n = units($('#iqty', el)?.value, it), p = parsePrice($('#iprice', el)?.value);
+    if (out) out.textContent = p && n !== 1 ? `×${n} = ${money(p * n)}` : '';
+  };
+  el.addEventListener('input', total); total();
   $('#labelForm', el)?.addEventListener('submit', ev => { ev.preventDefault(); const v = $('#newLabel', el).value.trim(); if (v) setLabels(it, [...new Set([...curLabels(it, entryId), v])], entryId); });
 }
 // where a looked-up price came from, e.g. "חישוק · 1 ק״ג · 23 Dec", linked to the product page
@@ -772,11 +789,15 @@ function priceSource(it) {
   const txt = esc([p.store, p.size, p.at && shortDate(p.at)].filter(Boolean).join(' · '));
   return /^https:\/\//.test(p.url || '') ? `<a class="psource" href="${esc(p.url)}" target="_blank" rel="noopener">${txt}</a>` : `<span class="psource">${txt}</span>`;
 }
+// null when empty, undefined when it isn't a number
+function parsePrice(v) {
+  const raw = String(v || '').replace('₪', '').replace(',', '.').trim();
+  return !raw ? null : /^\d+(\.\d+)?$/.test(raw) ? Math.round(+raw * 100) / 100 : undefined;
+}
 function savePrice(el, it) {
   const inp = $('#iprice', el); if (!inp) return;
-  const raw = inp.value.replace('₪', '').replace(',', '.').trim();
-  if (raw && !/^\d+(\.\d+)?$/.test(raw)) return; // not a price: keep the old one
-  const price = raw ? Math.round(+raw * 100) / 100 : null;
+  const price = parsePrice(inp.value);
+  if (price === undefined) return; // not a price: keep the old one
   if (price !== (it.price ?? null)) change('items', it, { price, price_info: null });
 }
 // Long press on a label: what its items on this list cost right now.
@@ -1243,6 +1264,7 @@ document.addEventListener('click', async ev => {
       const n = Math.round(((cur ? +cur : 1) + +v) * 100) / 100; // empty = 1
       inp.value = n <= 1 ? '' : String(n);
       $('.stepper .minus', sh).disabled = !inp.value;
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
       buzz(8); break;
     }
     case 'storeOrder': orderSheet(); break;
