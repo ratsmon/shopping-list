@@ -553,13 +553,14 @@ function render() {
   if (!S.hid) return renderOnboarding();
   const list = S.lists.find(l => l.id === S.listId);
   const entries = [...S.entries.values()].filter(e => e.list_id === S.listId && S.items.has(e.item_id));
-  // filter pills only for labels that items still to buy on this list carry
-  const allLabels = [...new Set(entries.filter(e => e.status !== 'done').flatMap(labelsOf))].sort();
+  // filter pills for every label on this list, checked items included, so a label can be browsed for things to buy again
+  const allLabels = [...new Set(entries.flatMap(labelsOf))].sort();
   for (const l of [...S.filter.keys()]) if (!allLabels.includes(l)) S.filter.delete(l);
   // each label filter is 'only' (show just items with it) or 'hide' (leave its items out)
   const onlyF = [...S.filter].filter(([, m]) => m === 'only').map(([l]) => l), hideF = [...S.filter].filter(([, m]) => m === 'hide').map(([l]) => l);
   const passes = e => { const ls = labelsOf(e); return (!onlyF.length || ls.some(l => onlyF.includes(l))) && !ls.some(l => hideF.includes(l)); };
   const vis = entries.filter(passes);
+  const showDone = S.showDone || onlyF.length > 0; // filtering to a label always shows its checked items too
   const needed = vis.filter(e => e.status === 'needed'), pending = vis.filter(e => e.status === 'pending'), done = vis.filter(e => e.status === 'done');
   const byName = (a, b) => S.items.get(a.item_id).name.localeCompare(S.items.get(b.item_id).name, S.lang);
   const catOf = e => { const c = S.items.get(e.item_id).category; return CAT[c] ? c : 'other'; };
@@ -597,9 +598,9 @@ function render() {
         <div class="rows">${g.es.map(tile).join('')}</div></section>`).join('')}
       ${pending.length ? `<section class="cat pending"><h3>${drawn('truck')} ${t().pending} <small>${pending.length}</small></h3><div class="rows">${pending.sort(byName).map(tile).join('')}</div></section>` : ''}
       ${done.length ? `<section class="cat donesec"><h3>${drawn('check')} ${t().done} <small>${done.length}</small>
-          <span class="sp"></span><button class="mini" data-act="toggleDone">${S.showDone ? t().hideDone : t().showDone}</button>
+          <span class="sp"></span>${onlyF.length ? '' : `<button class="mini" data-act="toggleDone">${S.showDone ? t().hideDone : t().showDone}</button>`}
           <button class="mini warn" data-act="clearDone">${drawn('broom')} ${t().clearDone}</button></h3>
-        ${S.showDone ? `<div class="rows">${done.sort(byName).map(tile).join('')}</div>` : ''}</section>` : ''}
+        ${showDone ? `<div class="rows">${done.sort(byName).map(tile).join('')}</div>` : ''}</section>` : ''}
       <div class="spacer"></div>
     </main>`;
   $('#scroller').scrollTop = prevScroll;
