@@ -104,6 +104,7 @@ async function loadHouseholds() {
 }
 async function loadHousehold(hid) {
   if (hid !== S.hid) { S.listId = null; S.filter.clear(); }
+  if (hist.undo.at(-1)?.hid !== hid) hist.undo = [], hist.redo = [];
   S.hid = hid; localStorage.setItem('hid', hid);
   await fetchData();
   subscribe();
@@ -114,6 +115,10 @@ async function loadHousehold(hid) {
 // Fold duplicate known items (plural/singular, word order) into one, moving their list entries.
 async function mergeDuplicates() {
   if (S.demo) return;
+  histMuted = true; // housekeeping, not something the user did
+  try { foldDuplicates(); } finally { histMuted = false; }
+}
+function foldDuplicates() {
   // same product = same dupKey, or the same product in the other language (transKey): join both
   const groups = new Map(), groupOf = new Map();
   for (const it of S.items.values()) {
@@ -137,13 +142,13 @@ async function mergeDuplicates() {
         if (twin) {
           if (twin.status === 'done' && e.status !== 'done') setEntry(twin, { status: e.status });
           if (S.entryLabels && (e.labels || []).some(x => !(twin.labels || []).includes(x))) change('entries', twin, { labels: [...new Set([...(twin.labels || []), ...e.labels])] });
-          S.entries.delete(e.id); remove('entries', [e.id]);
+          S.entries.delete(e.id); remove('entries', [e]);
         } else change('entries', e, { item_id: win.id });
       }
       const labels = [...new Set([...(win.labels || []), ...(lo.labels || [])])];
       if (labels.length !== (win.labels || []).length) change('items', win, { labels });
       if (win.price == null && lo.price != null) change('items', win, { price: lo.price, price_info: lo.price_info ?? null });
-      S.items.delete(lo.id); remove('items', [lo.id]);
+      S.items.delete(lo.id); remove('items', [lo]);
       changed = true;
     }
   }
@@ -305,7 +310,7 @@ async function run(q) { const { data, error } = await q; if (error) { console.er
 //  - two people adding the same thing end up with one item / one entry,
 //  - an offline delete doesn't remove a row someone else touched after it.
 const COLS = {
-  items: ['id', 'household_id', 'name', 'norm', 'category', 'labels'],
+  items: ['id', 'household_id', 'name', 'norm', 'category', 'labels', 'price', 'price_info', 'buy_count', 'last_bought_at', 'last_bought_by'], // the last five only when an erased item is put back
   entries: ['id', 'list_id', 'item_id', 'household_id', 'status', 'qty', 'note', 'labels'],
   lists: ['id', 'household_id', 'name', 'emoji', 'is_default'],
   households: ['id', 'name', 'cat_order'],
@@ -346,14 +351,121 @@ function kick() { saveOutbox(); flush(); }
 // Public helpers used by the UI. They change local state right away.
 function change(table, row, patch) {
   const base = Object.fromEntries(Object.keys(patch).map(k => [k, row[k] ?? null]));
-  Object.assign(row, patch);
-  if (table === 'entries') Object.assign(row, { updated_at: new Date().toISOString(), updated_by: S.user.id, _v: 1 });
+  record({ k: 'upd', t: table, id: row.id, patch: { ...patch }, base });
+  const now = table === 'entries' ? { updated_at: new Date().toISOString(), updated_by: S.user.id, _v: 1 } : {};
+  const live = rowOf(table, row.id); // realtime may have swapped in a newer object while a sheet held on to this one
+  for (const x of new Set([row, live])) if (x) Object.assign(x, patch, now);
   enqueue({ k: 'upd', t: table, id: row.id, patch: { ...patch }, base });
 }
-const insert = (table, rows) => rows.length && enqueue({ k: 'ins', t: table, rows: rows.map(r => cols(table, r)) });
-const remove = (table, ids) => ids.length && enqueue({ k: 'del', t: table, ids: [...ids] });
+function insert(table, rows) {
+  if (!rows.length) return;
+  record({ k: 'ins', t: table, ids: rows.map(r => r.id) });
+  enqueue({ k: 'ins', t: table, rows: rows.map(r => cols(table, r)) });
+}
+function remove(table, rows) {
+  if (!rows.length) return;
+  record({ k: 'del', t: table, rows: rows.map(r => ({ ...r })) });
+  enqueue({ k: 'del', t: table, ids: rows.map(r => r.id) });
+}
 
 function setEntry(e, patch) { change('entries', e, patch); render(); }
+
+// ---------- undo / redo (Ctrl+Z, and the undo button on toasts) ----------
+// change/insert/remove note what they did here. Everything written by one user action (one synchronous
+// run) is one step. Undoing writes the opposite through the same helpers, which makes the redo step.
+// Only our own edits are recorded, and a value someone else changed since is left alone.
+const hist = { undo: [], redo: [] };
+const movedIds = new Map(); // our id → the server's, when an add turned out to be a duplicate
+let histInto = 'undo', histOpen = null, histMuted = false;
+const lastStep = () => hist.undo.at(-1);
+const rowOf = (table, id) => (table === 'items' ? S.items.get(id) : table === 'entries' ? S.entries.get(id) : (table === 'lists' ? S.lists : S.households).find(x => x.id === id));
+function record(op) {
+  if (S.demo || histMuted) return;
+  if (op.k === 'upd' && Object.keys(op.patch).every(k => same(op.patch[k], op.base[k]))) return;
+  if (!histOpen) {
+    const step = histOpen = { hid: S.hid, listId: S.listId, ops: [] };
+    hist[histInto].push(step);
+    if (hist[histInto].length > 100) hist[histInto].shift();
+    if (histInto === 'undo') hist.redo = [];
+    queueMicrotask(() => { if (histOpen === step) histOpen = null; });
+  }
+  histOpen.ops.push(op);
+}
+// writes the opposite of one recorded change; does nothing where it no longer applies
+function invert(op) {
+  if (op.k === 'upd') {
+    const row = rowOf(op.t, movedIds.get(op.id) || op.id); if (!row) return;
+    const patch = {};
+    for (const k of Object.keys(op.patch)) if (same(row[k], op.patch[k])) patch[k] = op.base[k] ?? (k === 'labels' ? [] : k === 'is_default' ? false : null);
+    if (Object.keys(patch).length) change(op.t, row, patch);
+    return;
+  }
+  if (op.k === 'ins') {
+    const has = f => [...S.entries.values()].some(f);
+    const rows = op.ids.map(id => rowOf(op.t, id)).filter(x => x && (op.t === 'entries' ? !x.updated_by || x.updated_by === S.user.id
+      : op.t === 'items' ? !has(e => e.item_id === x.id)
+      : S.lists.length > 1 && !has(e => e.list_id === x.id)));
+    if (op.t === 'lists') S.lists = S.lists.filter(l => !rows.includes(l));
+    else rows.forEach(x => S[op.t].delete(x.id));
+    return remove(op.t, rows);
+  }
+  const rows = op.rows.map(x => (op.t === 'entries' ? { ...x, item_id: movedIds.get(x.item_id) || x.item_id, updated_by: S.user.id, updated_at: new Date().toISOString(), _v: 1 } : { ...x })).filter(x => !rowOf(op.t, x.id) && (op.t === 'entries'
+    ? S.items.has(x.item_id) && S.lists.some(l => l.id === x.list_id) && ![...S.entries.values()].some(e => e.list_id === x.list_id && e.item_id === x.item_id)
+    : op.t !== 'items' || ![...S.items.values()].some(i => i.norm === x.norm)));
+  if (op.t === 'lists') { S.lists.push(...rows); S.lists.sort((a, b) => (Date.parse(a.created_at) || Infinity) - (Date.parse(b.created_at) || Infinity) || 0); }
+  else rows.forEach(x => S[op.t].set(x.id, x));
+  insert(op.t, rows);
+}
+// returns false when there was nothing left to undo in it
+function playStep(from, step) {
+  const i = hist[from].indexOf(step);
+  if (i < 0 || S.demo || step.hid !== S.hid) return false;
+  hist[from].splice(i, 1);
+  histInto = from === 'undo' ? 'redo' : 'undo'; histOpen = null;
+  const redo = hist.redo;
+  try { [...step.ops].reverse().forEach(invert); } finally { histInto = 'undo'; }
+  if (from === 'redo') hist.redo = redo; // redoing one step keeps the rest
+  const done = histOpen; histOpen = null;
+  const was = S.listId;
+  if (done) { done.listId = step.listId; if (S.lists.some(l => l.id === step.listId)) S.listId = step.listId; } // show the list it happened on
+  if (!S.lists.some(l => l.id === S.listId)) S.listId = (S.lists.find(l => l.is_default) || S.lists[0])?.id || null;
+  if (S.listId !== was) S.filter.clear();
+  document.querySelector('.alldone')?.remove();
+  render(); refreshSheet();
+  if (done) [...new Set(done.ops.filter(o => o.t === 'entries').flatMap(o => o.id || o.ids || []))].forEach(flash);
+  return !!done;
+}
+const undoButton = step => ({ label: t().undo, fn: () => playStep('undo', step) });
+// Sheets that can be redrawn after an undo. The others (paste preview, menu, export…) keep the shortcut off.
+const canRefresh = w => !!(w.firstChild.dataset.item || w._onReveal || $('.lists, .corder', w));
+function refreshSheet() {
+  const w = topWrap(); if (!w) return;
+  const { item, entry } = w.firstChild.dataset;
+  if (item) {
+    if (S.items.has(item) && (!entry || S.entries.has(entry))) itemSheetSwap(item, entry);
+    else { w._onClose = null; closeSheet(); }
+  } else if (w._onReveal) w._onReveal();
+  else if ($('.lists', w)) listsSheet({ instant: true });
+  else if ($('.corder', w)) orderSheet({ instant: true });
+}
+// names of the products a step touched, as far as they're on hand right now
+function stepNames(step) {
+  return step.ops.filter(o => o.t === 'items' || o.t === 'entries').flatMap(o => (o.rows || (o.ids || [o.id]).map(id => rowOf(o.t, id)))
+    .map(r => r && (o.t === 'items' ? r : S.items.get(r.item_id))?.name)).filter(Boolean);
+}
+function undoKey(from) {
+  const w = topWrap();
+  if (!S.hid || S.demo || S.dragging || (w && !canRefresh(w))) return false;
+  if (w?.firstChild.dataset.item) w._onClose?.(); // edits still sitting in the open item sheet are the latest step
+  while (hist[from].length) {
+    const step = hist[from].at(-1), before = stepNames(step);
+    if (!playStep(from, step)) { hist[from] = hist[from].filter(x => x !== step); continue; }
+    const names = new Set([...before, ...stepNames(step)]);
+    toast(t()[from === 'undo' ? 'undone' : 'redone'](names.size === 1 ? [...names][0] : ''));
+    return true;
+  }
+  return false;
+}
 
 let flushing = null, retryT = null, retryMs = 2000;
 function flush() {
@@ -468,7 +580,7 @@ async function insertRows(op, rows) {
 // our local id turned out to be a duplicate of a row on the server: point everything at theirs
 function remapItem(from, to) {
   if (!S.items.has(to.id)) S.items.set(to.id, to);
-  S.items.delete(from);
+  S.items.delete(from); movedIds.set(from, to.id);
   for (const e of S.entries.values()) if (e.item_id === from) e.item_id = to.id;
   for (const o of S.outbox) {
     if (o.k === 'ins' && o.t === 'entries') o.rows.forEach(r => { if (r.item_id === from) r.item_id = to.id; });
@@ -478,7 +590,7 @@ function remapItem(from, to) {
   saveOutbox(); render();
 }
 function remapEntry(from, to) {
-  const mine = S.entries.get(from); S.entries.delete(from);
+  const mine = S.entries.get(from); S.entries.delete(from); movedIds.set(from, to.id);
   S.entries.set(to.id, { ...to, ...(mine && mine.status === 'needed' ? { status: 'needed', qty: mine.qty || to.qty } : {}) });
   for (const o of S.outbox) if (o.t === 'entries') {
     if (o.id === from) o.id = to.id;
@@ -870,8 +982,8 @@ function listsSheet(opts) {
   $('#newListForm').addEventListener('submit', async ev => {
     ev.preventDefault(); const name = $('#nlName').value.trim(); if (!name) return;
     const l = { id: uid(), household_id: S.hid, name, emoji: $('#nlEmoji').value, is_default: false, created_at: new Date().toISOString() };
-    S.lists.push(l); S.listId = l.id; closeSheet(); render();
-    insert('lists', [{ id: l.id, household_id: l.household_id, name: l.name, emoji: l.emoji }]);
+    S.lists.push(l); insert('lists', [{ id: l.id, household_id: l.household_id, name: l.name, emoji: l.emoji }]);
+    S.listId = l.id; closeSheet(); render();
   });
 }
 
@@ -1237,7 +1349,7 @@ function endSwipe(ev) {
       sw.tl.classList.add('erasing'); sw.tl.style.setProperty('--dx', -w + 'px');
       setTimeout(() => {
         setEntry(e, { status: next });
-        toast(next === 'pending' ? t().markedPending : t().backToList, { label: t().undo, fn: () => setEntry(e, { status: prev }) });
+        toast(next === 'pending' ? t().markedPending : t().backToList, undoButton(lastStep()));
       }, 180);
     }
   } else {
@@ -1249,13 +1361,8 @@ app.addEventListener('pointercancel', endSwipe);
 app.addEventListener('scroll', () => clearTimeout(pressTimer), true);
 // Deletes are queued right away (so they stick even if the app is closed); undo puts the rows back.
 function removeWithUndo(e) {
-  S.entries.delete(e.id); render(); remove('entries', [e.id]);
-  toast(t().removed, { label: t().undo, fn: () => { restoreEntries([e]); flash(e.id); } });
-}
-function restoreEntries(es) {
-  const back = es.filter(e => !S.entries.has(e.id) && S.items.has(e.item_id) && S.lists.some(l => l.id === e.list_id));
-  back.forEach(e => S.entries.set(e.id, e)); render();
-  insert('entries', back);
+  S.entries.delete(e.id); render(); remove('entries', [e]);
+  toast(t().removed, undoButton(lastStep()));
 }
 app.addEventListener('contextmenu', ev => { if (ev.target.closest('.tile, .filters .pill')) ev.preventDefault(); });
 
@@ -1308,7 +1415,7 @@ document.addEventListener('click', async ev => {
     case 'lists': listsSheet(); break;
     case 'menu': menuSheet(); break;
     case 'pickList': S.listId = id; S.filter.clear(); closeSheet(); render(); break;
-    case 'defList': { const l = S.lists.find(x => x.id === id); S.lists.forEach(x => { if (x !== l) x.is_default = false; }); change('lists', l, { is_default: true }); listsSheet({ instant: true }); break; }
+    case 'defList': { const l = S.lists.find(x => x.id === id); S.lists.forEach(x => { if (x !== l && x.is_default) change('lists', x, { is_default: false }); }); change('lists', l, { is_default: true }); listsSheet({ instant: true }); break; }
     case 'renameList': {
       const row = b.closest('.lrow'); const l = S.lists.find(x => x.id === id);
       row.innerHTML = `<form class="row grow" data-rename="${id}"><input value="${esc(l.name)}"><button class="primary sm">✓</button></form>`;
@@ -1318,24 +1425,15 @@ document.addEventListener('click', async ev => {
     }
     case 'delList': {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().sure; setTimeout(() => b.classList.remove('armed'), 3000); return; }
-      const l = S.lists.find(x => x.id === id), idx = S.lists.indexOf(l), wasCurrent = S.listId === id;
+      const l = S.lists.find(x => x.id === id), wasCurrent = S.listId === id;
       const gone = [...S.entries.values()].filter(e => e.list_id === id);
       S.lists = S.lists.filter(x => x.id !== id); gone.forEach(e => S.entries.delete(e.id));
       const heir = l.is_default ? S.lists[0] : null;
       if (heir) change('lists', heir, { is_default: true });
+      remove('entries', gone); remove('lists', [l]);
       if (wasCurrent) S.listId = (S.lists.find(x => x.is_default) || S.lists[0]).id;
       listsSheet({ instant: true }); render();
-      remove('lists', [id]);
-      toast(t().listDeleted(l.name), { label: t().undo, fn: () => {
-        if (S.lists.some(x => x.id === id)) return;
-        if (heir) change('lists', heir, { is_default: false });
-        S.lists.splice(Math.min(idx, S.lists.length), 0, l);
-        insert('lists', [l]);
-        restoreEntries(gone);
-        if (wasCurrent) S.listId = id;
-        if ($('.sheet-wrap:not(.closing) .lists')) listsSheet({ instant: true });
-        render();
-      } });
+      toast(t().listDeleted(l.name), undoButton(lastStep()));
       break;
     }
     case 'status': { const e = S.entries.get(sh.dataset.entry); savePending(); topWrap()._onClose = null; setEntry(e, { status: v }); itemSheetSwap(e.item_id, e.id); break; }
@@ -1350,8 +1448,9 @@ document.addEventListener('click', async ev => {
     case 'forgetItem': {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().sure; return; }
       const id = sh.dataset.item; topWrap()._onClose = null;
-      S.items.delete(id); [...S.entries.values()].forEach(x => { if (x.item_id === id) S.entries.delete(x.id); }); closeSheet(); render();
-      remove('items', [id]);
+      const it = S.items.get(id), gone = [...S.entries.values()].filter(x => x.item_id === id);
+      S.items.delete(id); gone.forEach(x => S.entries.delete(x.id)); closeSheet(); render();
+      remove('entries', gone); remove('items', [it]);
       break;
     }
     case 'addKnown': { // back to known items, so more can be added
@@ -1421,8 +1520,8 @@ function clearEntries(pred) {
   const gone = [...S.entries.values()].filter(e => e.list_id === S.listId && pred(e));
   if (!gone.length) return;
   gone.forEach(e => S.entries.delete(e.id)); render(); buzz(20);
-  remove('entries', gone.map(e => e.id));
-  toast(t().cleared(gone.length), { label: t().undo, fn: () => restoreEntries(gone) });
+  remove('entries', gone);
+  toast(t().cleared(gone.length), undoButton(lastStep()));
 }
 function leaveScreen() { S.prevHid = null; if (layers.at(-1)?.kind === 'screen') closeTop(); }
 function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
@@ -1432,15 +1531,24 @@ document.addEventListener('submit', async ev => {
 });
 function submitAdd() {
   const inp = $('#addInput'); const txt = inp.value; if (!txt.trim()) return;
-  inp.value = ''; inp.style.height = ''; renderSuggest();
+  inp.value = ''; inp._typed = false; inp.style.height = ''; renderSuggest();
   const parts = splitPasted(txt);
   if (parts.length > 2) { inp.blur(); pasteSheet(parts); } else addTexts(parts);
 }
 document.addEventListener('keydown', ev => {
   if (ev.target.id === 'addInput' && ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submitAdd(); }
   if (ev.key === 'Escape' && layers.length) closeTop();
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+    // on a Hebrew layout the Z key types ז, so go by its position there
+    const key = /^[a-z]$/i.test(ev.key) ? ev.key.toLowerCase() : { KeyZ: 'z', KeyY: 'y' }[ev.code];
+    const from = key === 'z' ? (ev.shiftKey ? 'redo' : 'undo') : key === 'y' && !ev.shiftKey ? 'redo' : null;
+    const el = ev.target, typing = el.matches?.('input, textarea') && (el._typed || (el.id === 'addInput' && el.value));
+    if (from && !typing && undoKey(from)) ev.preventDefault(); // while typing, the browser undoes the text itself
+  }
 });
 document.addEventListener('input', ev => {
+  // text the user typed is there to undo, until undoing brings the field back to where it started
+  if (ev.isTrusted) ev.target._typed = !(ev.inputType === 'historyUndo' && ev.target.value === ev.target.defaultValue);
   if (ev.target.id === 'addInput') { const el = ev.target; el.style.height = ''; el.style.height = Math.min(el.scrollHeight, 140) + 'px'; renderSuggest(); }
 });
 document.addEventListener('focusin', ev => { if (ev.target.id === 'addInput') renderSuggest(); });
