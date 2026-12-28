@@ -56,6 +56,7 @@ const RULES = [
   ['deli','🥙','חומוס','hummus'], ['breakfast','🫙','טחינה','tahini'], ['deli','🍆','באבגנוש','baba'], ['deli','🥓','פסטרמה','נקניק','salami','pastrami','ham'],
   ['deli','🫒','זית','olive'], ['deli','🥒','חמוצ','pickle'], ['deli','🥗','סלט','salad'],
   ['grains','🍝','פסטה','ספגטי','פתיתים','אטריות','נודלס','pasta','spaghetti','noodle'], ['grains','🍚','אורז','rice'], ['grains','🧀','מק אנד','mac and cheese','mac & cheese'],
+  ['produce','🫛','שעועית ירוקה','green beans','green bean','string beans'],
   ['grains','🫘','שעועית','עדשים','חומוס יבש','גרגרי חומוס','beans','lentil','chickpea'], ['canned','🥫','שימור','רסק','רכז','קופסת','עגבניות מרוסקות','עגבניות קצוצות','עגבניות מיובשות','קרם קוקוס','חלב קוקוס','תירס שימורים','canned','can of','tomato paste','coconut milk'], ['canned','🍳','שקשוקה','shakshuka'],
   ['canned','🐟','טונה','tuna'], ['baking','🌾','קמח','flour'], ['baking','🍬','סוכר','אבקת סוכר','sugar'], ['spices','🫒','שמן','oil'], ['spices','🌻','שמן קנולה','קנולה','שמן חמניות','canola','sunflower'],
   ['grains','🥣','קוסקוס','בורגול','קינואה','couscous','bulgur','quinoa'], ['baking','🍞','פירורי לחם','פנקו','breadcrumb','panko'],
