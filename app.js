@@ -1,7 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { STR } from './i18n.js';
-import { CATEGORIES, CAT, guess, stripNorm, emojiFor, transKey } from './categories.js';
+import { CATEGORIES, CAT, guess, stripNorm, transKey } from './categories.js';
+import { itemIcon } from './itemicons.js';
 import { drawn, listIcon, iconUrl } from './icons.js';
 for (const k of ['trash', 'truck', 'undo']) document.documentElement.style.setProperty('--ic-' + k, iconUrl(k));
 
@@ -781,7 +782,7 @@ function renderSuggest() {
   const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status === 'needed').map(e => e.item_id));
   const hits = [...S.items.values()].filter(i => !onList.has(i.id) && i.norm.includes(q))
     .sort((a, b) => (a.norm.startsWith(q) ? 0 : 1) - (b.norm.startsWith(q) ? 0 : 1) || a.norm.length - b.norm.length).slice(0, 8);
-  box.innerHTML = hits.map(i => `<button class="sug" data-act="sug" data-id="${i.id}">${emojiFor(i)} ${esc(i.name)}</button>`).join('');
+  box.innerHTML = hits.map(i => `<button class="sug" data-act="sug" data-id="${i.id}">${itemIcon(i)} ${esc(i.name)}</button>`).join('');
 }
 
 // Items bought most often that aren't on this list now, shown when the add line is tapped and empty.
@@ -791,7 +792,7 @@ function buyAgain() {
   const score = i => (i.buy_count || 0) + (i.buy_count == null && doneNow.has(i.id) ? 1 : 0);
   const hits = [...S.items.values()].filter(i => !onList.has(i.id) && score(i) > 0)
     .sort((a, b) => score(b) - score(a) || String(b.last_bought_at || '').localeCompare(String(a.last_bought_at || ''))).slice(0, 10);
-  return hits.length ? `<span class="again-lbl">${drawn('undo')} ${esc(t().buyAgain)}</span>` + hits.map(i => `<button class="sug again" data-act="sug" data-id="${i.id}">${emojiFor(i)} ${esc(i.name)}</button>`).join('') : '';
+  return hits.length ? `<span class="again-lbl">${drawn('undo')} ${esc(t().buyAgain)}</span>` + hits.map(i => `<button class="sug again" data-act="sug" data-id="${i.id}">${itemIcon(i)} ${esc(i.name)}</button>`).join('') : '';
 }
 
 // ---------- login / onboarding ----------
@@ -866,7 +867,7 @@ function itemSheet(itemId, entryId, { child, instant, bare } = {}) {
   const showLabels = e || !S.entryLabels; // labels belong to the item on a list
   const allLabels = knownLabels().filter(l => !mine.includes(l)).sort();
   const el = sheet(`
-    <div class="sheet-head"><span class="em big">${emojiFor(it)}</span><input id="iname" class="title-input" value="${esc(it.name)}"></div>
+    <div class="sheet-head"><span class="em big">${itemIcon(it)}</span><input id="iname" class="title-input" value="${esc(it.name)}"></div>
     ${lastBought(it)}
     ${e ? `<div class="seg">${['needed', 'pending', 'done'].map(s => `<button class="${e.status === s ? 'on' : ''}" data-act="status" data-v="${s}">${drawn(s)} ${{ needed: t().sNeeded, pending: t().sPending, done: t().sDone }[s]}</button>`).join('')}</div>
     <div class="row2"><label class="qtyl">${t().qty}<span class="stepper"><button type="button" class="minus" data-act="qtyStep" data-v="-1" aria-label="−" ${e.qty ? '' : 'disabled'}>−</button><input id="iqty" value="${esc(e.qty || '')}" inputmode="decimal"><button type="button" class="plus" data-act="qtyStep" data-v="1" aria-label="+">+</button></span></label>
@@ -928,7 +929,7 @@ function labelSheet(label) {
     const missing = open.filter(e => costOf(e, label) == null).length;
     const checked = open.filter(e => costOf(e, label) != null).map(e => S.items.get(e.item_id).price_info?.at).filter(Boolean).sort()[0]; // the oldest check
     const row = e => { const it = S.items.get(e.item_id), c = costOf(e, label);
-      return `<button class="krow" data-act="priceItem" data-id="${e.id}"><span class="em">${emojiFor(it)}</span><span class="grow">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}${c != null && packOf(it) > 1 ? ` <small class="muted">${t().packs(units(e.qty, it), packOf(it))}</small>` : ''}</span>${c == null ? `<small class="muted">${t().noPrice}</small>` : `<b>${money(c)}</b>`}</button>`; };
+      return `<button class="krow" data-act="priceItem" data-id="${e.id}"><span class="em">${itemIcon(it)}</span><span class="grow">${esc(it.name)}${e.qty ? ` <b class="qty">×${esc(e.qty)}</b>` : ''}${c != null && packOf(it) > 1 ? ` <small class="muted">${t().packs(units(e.qty, it), packOf(it))}</small>` : ''}</span>${c == null ? `<small class="muted">${t().noPrice}</small>` : `<b>${money(c)}</b>`}</button>`; };
     $('.ltotal', el).innerHTML = `<p class="bigsum">${money(sum(open))}</p>
       <p class="muted center">${t().labelLeft(open.length)}${missing ? ` · ${t().missingPrices(missing)}` : ''}</p>
       <div class="klist">${open.map(row).join('')}</div>
@@ -1162,7 +1163,7 @@ function knownSheet(q = '') {
     const onList = new Set(here.filter(e => e.status !== 'done').map(e => e.item_id));
     const lbl = i => { const e = here.find(x => x.item_id === i.id); return e ? labelsOf(e) : S.entryLabels ? [] : i.labels || []; };
     const its = [...S.items.values()].filter(i => !n || i.norm.includes(n)).sort((a, b) => (catRank(a.category) - catRank(b.category)) || a.name.localeCompare(b.name, S.lang));
-    $('#klist', el).innerHTML = its.length ? its.map(i => `<button class="krow" data-act="knownItem" data-id="${i.id}"><span class="em">${emojiFor(i)}</span><span class="grow">${esc(i.name)} ${lbl(i).map(l => `<i class="tag">${esc(l)}</i>`).join('')}</span>${onList.has(i.id) ? `<small class="muted">${t().inList}</small>` : ''}</button>`).join('') : `<p class="muted center">${t().knownEmpty}</p>`;
+    $('#klist', el).innerHTML = its.length ? its.map(i => `<button class="krow" data-act="knownItem" data-id="${i.id}"><span class="em">${itemIcon(i)}</span><span class="grow">${esc(i.name)} ${lbl(i).map(l => `<i class="tag">${esc(l)}</i>`).join('')}</span>${onList.has(i.id) ? `<small class="muted">${t().inList}</small>` : ''}</button>`).join('') : `<p class="muted center">${t().knownEmpty}</p>`;
   };
   $('#kq', el).addEventListener('input', draw); draw();
 }
