@@ -779,7 +779,7 @@ function renderSuggest() {
   const q = stripNorm(inp.value.split('\n').pop() || '');
   if (!q) { box.innerHTML = !inp.value.trim() && (document.activeElement === inp || S.demoAgain) && !S.hideAgain ? buyAgain() : ''; return; }
   const onList = new Set([...S.entries.values()].filter(e => e.list_id === S.listId && e.status === 'needed').map(e => e.item_id));
-  const hits = [...S.items.values()].filter(i => !onList.has(i.id) && i.norm.includes(q) && i.norm !== q)
+  const hits = [...S.items.values()].filter(i => !onList.has(i.id) && i.norm.includes(q))
     .sort((a, b) => (a.norm.startsWith(q) ? 0 : 1) - (b.norm.startsWith(q) ? 0 : 1) || a.norm.length - b.norm.length).slice(0, 8);
   box.innerHTML = hits.map(i => `<button class="sug" data-act="sug" data-id="${i.id}">${emojiFor(i)} ${esc(i.name)}</button>`).join('');
 }
