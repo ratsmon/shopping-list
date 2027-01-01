@@ -699,7 +699,7 @@ function render() {
       </div>
     </header>
     <div class="addbar">
-      <form id="addForm">
+      <form id="addForm" autocomplete="off">
         <textarea id="addInput" rows="1" placeholder="${esc(t().addPh)}" enterkeyhint="done"></textarea>
         <button class="add-btn" aria-label="${t().add}">＋</button>
       </form>
