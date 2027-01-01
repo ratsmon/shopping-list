@@ -632,8 +632,8 @@ function overlayOutbox() {
 async function addTexts(texts, { quiet = false } = {}) {
   const newItems = [], newEntries = [], revived = [];
   let skipped = 0; const seen = new Set();
-  for (const raw of texts) {
-    const { name, qty } = parseLine(raw);
+  for (const raw of texts) { // typed text, or { name, qty } already told apart
+    const { name, qty } = typeof raw === 'string' ? parseLine(raw) : raw;
     if (!name) continue;
     let it = findItem(name) || newItems.find(x => x.norm === stripNorm(name));
     if (!it) {
@@ -701,6 +701,7 @@ function render() {
     <div class="addbar">
       <form id="addForm" autocomplete="off">
         <textarea id="addInput" rows="1" placeholder="${esc(t().addPh)}" enterkeyhint="done"></textarea>
+        <button type="button" class="cam-btn" data-act="picture" aria-label="${esc(t().picAdd)}" title="${esc(t().picAdd)}">${drawn('camera')}</button>
         <button class="add-btn" aria-label="${t().add}">＋</button>
       </form>
       <div id="suggest" class="suggest"></div>
@@ -1025,8 +1026,9 @@ let gtReturn = new URLSearchParams(location.search).get('gtasks'); // back from 
 if (gtReturn) { const u = new URL(location.href); u.searchParams.delete('gtasks'); history.replaceState(history.state, '', u); }
 const GT_EVERY = 60_000;
 const gtState = new Map(); // hid → { none: no one linked, at: last call }
-async function gtCall(action, body = {}) {
-  const { data, error } = await sb.functions.invoke('gtasks', { body: { action, household_id: S.hid, ...body } });
+const gtCall = (action, body = {}) => callFn('gtasks', { action, ...body });
+async function callFn(fn, body) {
+  const { data, error } = await sb.functions.invoke(fn, { body: { household_id: S.hid, ...body } });
   if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch {} const e = new Error(msg); e.code = msg; throw e; }
   return data;
 }
@@ -1242,27 +1244,82 @@ function orderSheet(opts) {
 }
 
 // ---------- paste preview: check the parsed list before it's added ----------
-function pasteSheet(parts) {
+// photo: the items were read off a picture ({ name, qty }), so names and quantities can be corrected in place
+function pasteSheet(parts, { photo } = {}) {
   const seen = new Set();
-  const rows = parts.map(raw => {
-    const { name, qty } = parseLine(raw); if (!name) return null;
+  const check = raw => {
+    const { name, qty } = typeof raw === 'string' ? parseLine(raw) : raw; if (!name) return null;
     const it = findItem(name);
     const key = it ? it.id : dupKey(stripNorm(name));
     const dup = seen.has(key); seen.add(key);
     const on = it && [...S.entries.values()].some(e => e.list_id === S.listId && e.item_id === it.id && e.status === 'needed');
     return { raw, name: it ? it.name : name, qty, cat: it ? it.category : guess(name).category, state: dup ? 'dup' : on ? 'on' : it ? 'known' : 'new', pick: !dup && !on };
-  }).filter(Boolean);
-  const el = sheet(`<h2>${drawn('clipboard')} ${esc(t().pasteTitle(rows.length))}</h2>
-    <div class="paste-rows">${rows.map((r, i) => `<label class="prow ${r.pick ? '' : 'off'}">
-      <input type="checkbox" data-i="${i}" ${r.pick ? 'checked' : ''}>${drawn(CAT[r.cat] ? r.cat : 'other')}
-      <span class="grow">${esc(r.name)}${r.qty ? ` <b class="qty">×${esc(r.qty)}</b>` : ''}</span>
-      ${r.state === 'known' ? '' : `<small class="ptag ${r.state}">${esc(t()[{ new: 'pasteNew', on: 'pasteOn', dup: 'pasteDup' }[r.state]])}</small>`}</label>`).join('')}</div>
+  };
+  const rows = parts.map(check).filter(Boolean);
+  const qtyTag = r => r.qty ? ` <b class="qty">×${esc(r.qty)}</b>` : '';
+  const rowHtml = (r, i) => { const tag = photo ? 'div' : 'label'; return `<${tag} class="prow ${r.pick ? '' : 'off'}">
+      <input type="checkbox" data-i="${i}" ${r.pick ? 'checked' : ''} aria-label="${esc(r.name)}">${drawn(CAT[r.cat] ? r.cat : 'other')}
+      ${photo ? `<input class="pname grow" data-name="${i}" value="${esc(r.name)}" aria-label="${esc(t().name)}" enterkeyhint="done"><span class="pqty">×<input data-qty="${i}" value="${esc(r.qty || '')}" placeholder="1" aria-label="${esc(t().qty)}" enterkeyhint="done"></span>` : `<span class="grow">${esc(r.name)}${qtyTag(r)}</span>`}
+      ${r.state === 'known' ? '' : `<small class="ptag ${r.state}">${esc(t()[{ new: 'pasteNew', on: 'pasteOn', dup: 'pasteDup' }[r.state]])}</small>`}</${tag}>`; };
+  const el = sheet(`<h2>${drawn(photo ? 'camera' : 'clipboard')} ${esc((photo ? t().picTitle : t().pasteTitle)(rows.length))}</h2>
+    ${photo ? `<p class="muted small">${esc(t().picCheck)}</p>` : ''}
+    <div class="paste-rows">${rows.map(rowHtml).join('')}</div>
     <div class="sheet-foot"><button class="ghost" data-act="closeSheet">${t().cancel}</button><button class="primary" id="pasteGo"></button></div>`);
   const go = $('#pasteGo', el);
   const sync = () => { const n = rows.filter(r => r.pick).length; go.textContent = '＋ ' + t().pasteAdd(n); go.disabled = !n; };
-  el.addEventListener('change', ev => { const i = ev.target.dataset.i; if (i == null) return; rows[i].pick = ev.target.checked; ev.target.closest('.prow').classList.toggle('off', !ev.target.checked); sync(); });
+  el.addEventListener('change', ev => {
+    const n = ev.target.dataset.name, q = ev.target.dataset.qty;
+    if (q != null) { const r = rows[q]; r.qty = ev.target.value.trim() || null; r.raw = { name: r.raw.name, qty: r.qty }; return; }
+    if (n != null) { // a corrected name: match it again against the known items and the other rows
+      const name = ev.target.value.trim(); if (!name) { ev.target.value = rows[n].name; return; }
+      seen.clear(); rows.forEach((r, j) => { if (j !== +n) check(r.raw); });
+      rows[n] = check({ name, qty: rows[n].qty });
+      ev.target.closest('.prow').outerHTML = rowHtml(rows[n], n); sync();
+      return;
+    }
+    const i = ev.target.dataset.i; if (i == null) return; rows[i].pick = ev.target.checked; ev.target.closest('.prow').classList.toggle('off', !ev.target.checked); sync(); });
+  el.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.matches('.pname, .pqty input')) ev.target.blur(); });
   go.addEventListener('click', () => { const pick = rows.filter(r => r.pick).map(r => r.raw); closeSheet(); if (pick.length) addTexts(pick); });
   sync();
+}
+
+// ---------- add from a picture ----------
+// The server function (supabase/functions/read-picture) reads the items; nothing is added before the person checks them.
+let picInput = null;
+function pickPicture() {
+  if (navigator.onLine === false) return toast(t().picOffline);
+  // kept outside #app, which can be redrawn while the camera is open; no "capture", so the phone offers both camera and gallery
+  picInput?.remove();
+  picInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true });
+  picInput.addEventListener('change', () => { const f = picInput.files[0]; if (f) readPicture(f); });
+  document.body.appendChild(picInput); picInput.click();
+}
+// smaller and always JPEG: quick to send on a phone connection, still sharp enough for handwriting
+async function shrinkPicture(file, max = 1800) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', .85);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function readPicture(file) {
+  let src;
+  try { src = await shrinkPicture(file); } catch { return toast(t().picBad); }
+  let open = true;
+  const el = sheet(`<h2>${drawn('camera')} ${esc(t().picReading)}</h2>
+    <div class="picread"><img alt=""><i></i></div>
+    <div class="sheet-foot"><button class="ghost" data-act="closeSheet">${t().cancel}</button><span></span></div>`, { onClose: () => { open = false; } });
+  $('img', el).src = src;
+  let items = [], err = null;
+  try { items = (await callFn('read-picture', { image: src.split(',')[1], mime: 'image/jpeg', lang: S.lang }))?.items || []; }
+  catch (e) { err = e; console.warn('picture', e.message); }
+  if (!open) return; // cancelled meanwhile
+  if (items.length) return pasteSheet(items, { photo: true });
+  closeSheet();
+  toast(!err ? t().picNone : err.code === 'not-configured' ? t().picNotSetup : err.code === 'busy' ? t().picBusy : t().picFail);
 }
 
 // ---------- "all done" ----------
@@ -1417,6 +1474,7 @@ document.addEventListener('click', async ev => {
       if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = t().clearAllQ; buzz(10); setTimeout(() => { if (b.isConnected) render(); }, 3000); return; }
       clearEntries(() => true); break;
     }
+    case 'picture': pickPicture(); break;
     case 'sug': { if (b.classList.contains('again')) S.hideAgain = true; const it = S.items.get(id); $('#addInput').value = ''; await addTexts([it.name]); $('#addInput').focus(); break; }
     case 'lists': listsSheet(); break;
     case 'menu': menuSheet(); break;
@@ -1567,6 +1625,8 @@ document.addEventListener('pointerdown', ev => {
 document.addEventListener('paste', ev => {
   if (ev.target.id !== 'addInput') return;
   const txt = ev.clipboardData?.getData('text') || '';
+  const pic = !txt && [...(ev.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
+  if (pic) { ev.preventDefault(); ev.target.blur(); return readPicture(pic); }
   const parts = splitPasted(txt);
   if (parts.length > 1 && !ev.target.value.trim()) { ev.preventDefault(); ev.target.blur(); pasteSheet(parts); }
 });
