@@ -814,7 +814,7 @@ function renderOnboarding() {
     ${S.prevHid ? `<button class="back-top" data-act="backHH" aria-label="${t().back}">${S.lang === 'he' ? '→' : '←'}</button>` : ''}
     <div class="logo">${drawn('home')}</div><h1>${S.prevHid ? t().newHousehold : t().welcome}</h1>
     <div class="card">
-      <label>${t().yourName}</label><input id="dname" value="${esc(myName())}" placeholder="Roy / רועי">
+      <label for="dname">${t().yourName}</label><input id="dname" value="${esc(myName())}">
     </div>
     ${code ? '' : `<div class="card"><label>${t().householdName}</label><input id="hname" placeholder="${t().householdPh}">
       <button class="primary" data-act="createHH">${t().createHousehold}</button></div>`}
